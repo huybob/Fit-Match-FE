@@ -119,6 +119,7 @@ export interface PtVerificationStatusResponse {
 /** Preview hồ sơ public của chính PT (GET /pt/profile/preview) — có id để dùng cho reviews (A-3). */
 export interface PtPublicPreview {
   id?: number;
+  gymId?: number | null;
   displayName?: string;
   /** Ảnh hồ sơ PT (media TRAINER/AVATAR), khác ảnh tài khoản ở /profile. */
   avatarUrl?: string;
@@ -153,6 +154,9 @@ export interface PtAssignmentInput {
 
 /** UC-023: hiệu suất PT cho gym/admin. */
 export interface PtPerformance {
+  incidents?: number;
+  cancellationRate?: number | null;
+  noShowRate?: number | null;
   ptId?: number;
   displayName?: string;
   averageRating?: number;
@@ -171,6 +175,8 @@ export interface CertificationRequest {
   credentialUrl?: string;
 }
 
+export type CertificationReviewStatus = "PENDING" | "APPROVED" | "REJECTED";
+
 export interface CertificationResponse {
   id?: number;
   name?: string;
@@ -178,4 +184,5 @@ export interface CertificationResponse {
   issueDate?: string;
   expiryDate?: string;
   credentialUrl?: string;
+  reviewStatus?: CertificationReviewStatus;
 }

@@ -1,5 +1,6 @@
 import { api } from "@/services/api";
 import type {
+  CertificationRequest,
   CertificationResponse,
   PtPublicPreview,
   PtVerificationStatusResponse,
@@ -35,6 +36,8 @@ export const trainerService = {
 
   listCertifications: () =>
     api.get<CertificationResponse[]>("/pt/certifications"),
+  submitCertification: (payload: CertificationRequest) =>
+    api.post<CertificationResponse, CertificationRequest>("/pt/certifications", payload),
 
   // BE V85: PT KHÔNG còn khai lịch dưới bất kỳ hình thức nào — Gym xếp ca.
   // PT đọc ca của mình và gửi đơn xin nghỉ qua shiftService; màn hình tương ứng

@@ -30,8 +30,7 @@ import { addDays, todayIso } from "@/modules/ticket/calendar-date.util";
 import { trainerKeys } from "../query-keys";
 import type { LeaveScope, LeaveType } from "@/types/Shift";
 
-const HORIZON_DAYS = 28;
-const MIN_REASON = 10;
+const MAX_LEAVE_DAYS = 366;
 
 interface LeaveRequestDialogProps {
   open: boolean;
@@ -42,8 +41,8 @@ interface LeaveRequestDialogProps {
  * Form gửi đơn xin nghỉ. Ba phạm vi khác nhau đổi hẳn phần dưới của form:
  * cả ngày (không nhập gì thêm), theo ca (chọn ca), theo khoảng giờ (nhập giờ).
  *
- * Các ràng buộc nặng — chồng đơn, hạn mức tháng của Gym, số giờ báo trước khi
- * đơn đè lên buổi khách đã đặt — do BE quyết và trả 409; ở đây chỉ chặn những
+ * Chồng đơn và hạn mức tháng do backend kiểm tra khi gửi. Lịch trùng được
+ * kiểm tra khi gym duyệt. Form chỉ chặn những
  * lỗi nhìn vào form là thấy, để không tạo hai nguồn luật lệch nhau.
  */
 export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogProps) {
@@ -53,10 +52,7 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
   const { toast } = useToast();
   const client = useQueryClient();
 
-  // Ngày theo lịch ĐỊA PHƯƠNG (calendar-date.util) — xem chú thích trong util:
-  // toISOString() ở UTC+7 lùi một ngày và làm lệch cả min ngày lẫn khoảng hỏi ca.
-  const today = useMemo(() => todayIso(), []);
-  const horizonEnd = useMemo(() => addDays(today, HORIZON_DAYS - 1), [today]);
+  const today = todayIso();
 
   const [type, setType] = useState<LeaveType>("LEAVE");
   const [scope, setScope] = useState<LeaveScope>("FULL_DAY");
@@ -66,26 +62,30 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
   const [startTime, setStartTime] = useState("18:00");
   const [endTime, setEndTime] = useState("20:00");
   const [reason, setReason] = useState("");
-  const [attachmentUrl, setAttachmentUrl] = useState<string | undefined>();
+  const [attachment, setAttachment] = useState<{ url: string; name: string }>();
   const [uploading, setUploading] = useState(false);
 
-  /** Ca để chọn khi scope = SHIFT: lấy từ chính lịch ca của PT, bỏ trùng. */
-  const { data: myShifts } = useQuery({
-    queryKey: trainerKeys.shifts(today, horizonEnd),
-    queryFn: () => shiftService.myShifts(today, horizonEnd),
-    enabled: open,
+  const latestEndDate = fromDate ? addDays(fromDate, MAX_LEAVE_DAYS - 1) : undefined;
+  const datesInvalid = !fromDate || !toDate || fromDate < today || toDate < fromDate;
+  const rangeTooLong = Boolean(latestEndDate && toDate > latestEndDate);
+  const shifts = useQuery({
+    queryKey: trainerKeys.shifts(fromDate, toDate),
+    queryFn: () => shiftService.myShifts(fromDate, toDate),
+    enabled: open && scope === "SHIFT" && !datesInvalid && !rangeTooLong,
   });
 
   const shiftOptions = useMemo(() => {
     const map = new Map<number, string>();
-    for (const shift of myShifts ?? []) {
+    for (const shift of shifts.data ?? []) {
+      if (shift.date < fromDate || shift.date > toDate) continue;
       map.set(
         shift.shiftId,
-        `${shift.shiftName} (${shift.startTime.slice(0, 5)}–${shift.endTime.slice(0, 5)})`,
+        [shift.branchName, `${shift.shiftName} (${shift.startTime.slice(0, 5)}–${shift.endTime.slice(0, 5)})`]
+          .filter(Boolean).join(" · "),
       );
     }
     return [...map].map(([id, label]) => ({ id, label }));
-  }, [myShifts]);
+  }, [fromDate, shifts.data, toDate]);
 
   const submit = useMutation({
     mutationFn: () =>
@@ -98,32 +98,20 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
         startTime: scope === "TIME_RANGE" ? startTime : undefined,
         endTime: scope === "TIME_RANGE" ? endTime : undefined,
         reason: reason.trim(),
-        attachmentUrl,
+        attachmentUrl: attachment?.url,
       }),
     onSuccess: () => {
       client.invalidateQueries({ queryKey: trainerKeys.all });
       toast({ type: "success", title: t("submitted") });
-      reset();
       onOpenChange(false);
     },
-    onError: (error) => toast({ type: "error", title: toErrorMessage(error) }),
   });
-
-  function reset() {
-    setType("LEAVE");
-    setScope("FULL_DAY");
-    setFromDate(today);
-    setToDate(today);
-    setShiftIds([]);
-    setReason("");
-    setAttachmentUrl(undefined);
-  }
 
   async function uploadAttachment(file: File) {
     setUploading(true);
     try {
       const result = await fileService.upload(file, "documents");
-      setAttachmentUrl(result.url);
+      setAttachment({ url: result.url, name: file.name });
     } catch (error) {
       toast({ type: "error", title: toErrorMessage(error) });
     } finally {
@@ -131,12 +119,11 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
     }
   }
 
-  const reasonTooShort = reason.trim().length < MIN_REASON;
-  const shiftMissing = scope === "SHIFT" && shiftIds.length === 0;
-  const rangeInvalid = scope === "TIME_RANGE" && startTime >= endTime;
-  const datesInvalid = toDate < fromDate;
-  const disabled =
-    submit.isPending || uploading || reasonTooShort || shiftMissing || rangeInvalid || datesInvalid;
+  const shiftMissing = scope === "SHIFT" && (!shifts.isSuccess || shiftIds.length === 0
+    || shiftIds.some(id => !shiftOptions.some(option => option.id === id)));
+  const rangeInvalid = scope === "TIME_RANGE" && (!startTime || !endTime || startTime >= endTime);
+  const disabled = submit.isPending || uploading || !reason.trim() || shiftMissing
+    || rangeInvalid || datesInvalid || rangeTooLong;
 
   return (
     <DialogRoot open={open} onOpenChange={onOpenChange}>
@@ -146,12 +133,15 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
           <DialogDescription>{t("needsApproval")}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <form className="space-y-4" onSubmit={(event) => {
+          event.preventDefault();
+          if (!disabled) submit.mutate();
+        }}>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label>{t("type")}</Label>
               <Select value={type} onValueChange={(value) => setType(value as LeaveType)}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("type")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -166,7 +156,7 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
             <div className="space-y-1.5">
               <Label>{t("scope")}</Label>
               <Select value={scope} onValueChange={(value) => setScope(value as LeaveScope)}>
-                <SelectTrigger>
+                <SelectTrigger aria-label={t("scope")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -184,7 +174,12 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
                 type="date"
                 min={today}
                 value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  setFromDate(value);
+                  setShiftIds([]);
+                  if (value && (!toDate || toDate < value)) setToDate(value);
+                }}
               />
             </div>
 
@@ -194,16 +189,32 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
                 id="leave-to"
                 type="date"
                 min={fromDate}
+                max={latestEndDate}
                 value={toDate}
-                onChange={(event) => setToDate(event.target.value)}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  setShiftIds([]);
+                }}
               />
             </div>
           </div>
+          {datesInvalid && <p role="alert" className="text-sm text-destructive">{t("invalidDates")}</p>}
 
-          {scope === "SHIFT" ? (
+          {rangeTooLong && <p role="alert" className="text-sm text-destructive">{t("rangeTooLong", { max: MAX_LEAVE_DAYS })}</p>}
+
+          {scope === "SHIFT" && !datesInvalid && !rangeTooLong ? (
             <div className="space-y-1.5">
               <Label>{t("shifts")}</Label>
-              {shiftOptions.length === 0 ? (
+              {shifts.isPending ? (
+                <p role="status" className="text-sm text-muted-foreground">{t("loadingShifts")}</p>
+              ) : shifts.isError ? (
+                <div className="flex items-center gap-2">
+                  <p role="alert" className="text-sm text-destructive">{t("shiftLoadError")}</p>
+                  <Button size="sm" type="button" variant="outline" onClick={() => void shifts.refetch()}>
+                    {t("retryShifts")}
+                  </Button>
+                </div>
+              ) : shiftOptions.length === 0 ? (
                 <p className="text-sm text-muted-foreground">{t("noShiftToPick")}</p>
               ) : (
                 <div className="flex flex-wrap gap-2">
@@ -256,6 +267,7 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
                   onChange={(event) => setEndTime(event.target.value)}
                 />
               </div>
+              {rangeInvalid && <p role="alert" className="text-sm text-destructive sm:col-span-2">{t("invalidTimes")}</p>}
             </div>
           ) : null}
 
@@ -264,15 +276,12 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
             <Textarea
               id="leave-reason"
               rows={3}
+              maxLength={1000}
+              required
               value={reason}
               placeholder={t("reasonPlaceholder")}
               onChange={(event) => setReason(event.target.value)}
             />
-            {reasonTooShort ? (
-              <p className="text-xs text-muted-foreground">
-                {t("reasonMin", { min: MIN_REASON })}
-              </p>
-            ) : null}
           </div>
 
           <div className="space-y-1.5">
@@ -280,25 +289,27 @@ export function LeaveRequestDialog({ open, onOpenChange }: LeaveRequestDialogPro
             <Input
               id="leave-file"
               type="file"
+              disabled={uploading || submit.isPending}
               onChange={(event) => {
                 const file = event.target.files?.[0];
+                setAttachment(undefined);
                 if (file) void uploadAttachment(file);
               }}
             />
-            {attachmentUrl ? (
-              <p className="text-xs text-success">{t("attachmentReady")}</p>
+            {attachment ? (
+              <p role="status" className="break-all text-xs text-success">{t("attachmentReady", { name: attachment.name })}</p>
             ) : null}
           </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
-            {t("cancel")}
-          </Button>
-          <Button disabled={disabled} onClick={() => submit.mutate()}>
-            {t("submit")}
-          </Button>
-        </DialogFooter>
+          {submit.isError && <p role="alert" className="text-sm text-destructive">{toErrorMessage(submit.error)}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+              {t("cancel")}
+            </Button>
+            <Button type="submit" disabled={disabled}>
+              {t("submit")}
+            </Button>
+          </DialogFooter>
+        </form>
       </DialogContent>
     </DialogRoot>
   );

@@ -179,7 +179,7 @@ export function TrainerShiftSchedulePage() {
 
       <LeaveRequestList />
 
-      <LeaveRequestDialog open={leaveOpen} onOpenChange={setLeaveOpen} />
+      {leaveOpen && <LeaveRequestDialog open={leaveOpen} onOpenChange={setLeaveOpen} />}
     </div>
   );
 }

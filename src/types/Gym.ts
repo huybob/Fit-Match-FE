@@ -1,6 +1,7 @@
 import type { PageResponse } from "@/shared/types/api-response.type";
 import type { PlaceProvider } from "@/services/marketplace.service";
 import type { Media } from "@/types/Media";
+import type { CertificationReviewStatus } from "@/types/Trainer";
 
 export interface Gym {
   id?: number;
@@ -387,6 +388,7 @@ export interface GymPtResponse {
   id?: number;
   username?: string;
   email?: string;
+  emailVerified?: boolean;
   /** Liên hệ của PT (User.phone) — gym sửa được qua UpdateGymPtInput. */
   phone?: string;
   displayName?: string;
@@ -394,6 +396,7 @@ export interface GymPtResponse {
   specialization?: string;
   serviceArea?: string;
   experienceYears?: number;
+  birthDate?: string | null;
   /** Ảnh hồ sơ PT (media TRAINER/AVATAR) — gym chủ quản cũng sửa được. */
   avatarUrl?: string;
   status?: GymPtStatus;
@@ -422,16 +425,20 @@ export interface CreateGymPtInput {
   specialization?: string;
   serviceArea?: string;
   experienceYears?: number;
+  birthDate?: string;
   /** UC-019/022: bắt buộc >= 1 chi nhánh đang hoạt động — BE trả 400 nếu rỗng. */
   branchIds: number[];
 }
 
 export interface UpdateGymPtInput {
+  email?: string;
   displayName?: string;
   bio?: string;
   specialization?: string;
   serviceArea?: string;
   experienceYears?: number;
+  birthDate?: string;
+  clearExperienceYears?: boolean;
   phone?: string;
 }
 
@@ -447,6 +454,12 @@ export interface PtCertInput {
   credentialUrl?: string;
 }
 
+export interface PendingPtCertification {
+  ptId: number;
+  ptName: string;
+  certificate: PtCertResponse & { id: number };
+}
+
 export interface PtCertResponse {
   id?: number;
   name?: string;
@@ -454,6 +467,7 @@ export interface PtCertResponse {
   issueDate?: string;
   expiryDate?: string;
   credentialUrl?: string;
+  reviewStatus?: CertificationReviewStatus;
 }
 
 export interface PtDocInput {

@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Plus, Pencil, Loader2, Award, FileText, Trash2, X, CalendarClock
 } from "lucide-react";
 import { PtOpsDialog } from "@/modules/gym/components/pt-ops-dialog";
+import { PendingPtCertifications, pendingPtCertificationsKey } from "@/modules/gym/components/pending-pt-certifications";
 import { PtScheduleCalendar } from "@/modules/trainer/components/pt-schedule-calendar";
+import { todayIso } from "@/modules/ticket/calendar-date.util";
+import { CertificationReviewBadge } from "@/modules/trainer/components/trainer-certifications";
 import { gymService } from "@/services/gym.service";
 import type {
   GymPtResponse, GymPtStatus, CreateGymPtInput, UpdateGymPtInput,
@@ -14,13 +17,13 @@ import type {
 } from "@/types/Gym";
 import { useToast } from "@/lib/toast-provider";
 import { toErrorMessage } from "@/shared/utils/error.util";
+import { openSecureFile } from "@/shared/utils/secure-file.util";
 import { isVietnamPhone } from "@/shared/utils/phone.util";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { Dialog } from "@/shared/components/ui/dialog";
 import { MultiSelect } from "@/shared/components/ui/multi-select";
-import { DatePicker } from "@/shared/components/ui/date-picker";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue
 } from "@/shared/components/ui/select";
@@ -54,6 +57,7 @@ function PtCredentialsDialog({ pt, onClose }: { pt: GymPtResponse; onClose: () =
   const [cIssue, setCIssue] = useState("");
   const [cExpiry, setCExpiry] = useState("");
   const [cUrl, setCUrl] = useState("");
+  const invalidCertDates = Boolean(cIssue && cExpiry && cExpiry < cIssue);
 
   const [docType, setDocType] = useState("");
   const [docUrl, setDocUrl] = useState("");
@@ -91,8 +95,21 @@ function PtCredentialsDialog({ pt, onClose }: { pt: GymPtResponse; onClose: () =
   });
   const delCert = useMutation({
     mutationFn: (certId: number) => gymService.deletePtCert(ptId, certId),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["gym-pt-certs", ptId] }); toast({ type: "success", title: t("gym.trainers.certDeleted") }); },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["gym-pt-certs", ptId] });
+      qc.invalidateQueries({ queryKey: pendingPtCertificationsKey });
+      toast({ type: "success", title: t("gym.trainers.certDeleted") });
+    },
     onError: (e) => toast({ type: "error", title: t("common.states.error"), description: toErrorMessage(e) })
+  });
+  const reviewCert = useMutation({
+    mutationFn: ({ id, approved }: { id: number; approved: boolean }) => gymService.reviewPtCert(ptId, id, approved),
+    onSuccess: (_, { approved }) => {
+      qc.invalidateQueries({ queryKey: ["gym-pt-certs", ptId] });
+      qc.invalidateQueries({ queryKey: pendingPtCertificationsKey });
+      toast({ type: "success", title: t(approved ? "certificationReview.APPROVED" : "certificationReview.REJECTED") });
+    },
+    onError: (e) => toast({ type: "error", title: toErrorMessage(e) }),
   });
   const addDoc = useMutation({
     mutationFn: () => gymService.addPtDoc(ptId, { documentType: docType.trim(), fileUrl: docUrl.trim() }),
@@ -111,6 +128,7 @@ function PtCredentialsDialog({ pt, onClose }: { pt: GymPtResponse; onClose: () =
 
   function submitCert() {
     if (!cName.trim()) { toast({ type: "warning", title: t("gym.trainers.certNameRequired") }); return; }
+    if (invalidCertDates) return;
     saveCert.mutate({
       name: cName.trim(),
       issuingOrganization: cOrg.trim() || undefined,
@@ -142,15 +160,26 @@ function PtCredentialsDialog({ pt, onClose }: { pt: GymPtResponse; onClose: () =
           ) : (
             <div className="space-y-2">
               {(certs as PtCertResponse[]).map((c) => (
-                <div key={c.id} className="flex items-center justify-between p-2.5 bg-muted/40 rounded-lg border border-border">
-                  <div className="min-w-0">
+                <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-muted/40 rounded-lg border border-border">
+                  <div className="min-w-0 space-y-1">
                     <p className="text-xs font-semibold text-foreground truncate">{c.name}</p>
                     {(c.issuingOrganization || c.issueDate) && (
                       <p className="text-[10px] text-muted-foreground truncate">{c.issuingOrganization}{c.issueDate ? ` · ${c.issueDate}` : ""}</p>
                     )}
+                    <CertificationReviewBadge status={c.reviewStatus} />
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <IconButton tooltip={t("gym.trainers.editCert")} onClick={() => editCert(c)} className="size-8 text-muted-foreground hover:text-primary"><Pencil className="size-3.5" /></IconButton>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {c.credentialUrl && <Button type="button" size="sm" variant="outline" onClick={() => {
+                      if (c.credentialUrl) void openSecureFile(c.credentialUrl).catch(error => toast({ type: "error", title: toErrorMessage(error) }));
+                    }}>{t("certificationReview.viewFile")}</Button>}
+                    {c.reviewStatus === "PENDING" && c.id != null ? (
+                      <>
+                        <Button type="button" size="sm" disabled={reviewCert.isPending} onClick={() => reviewCert.mutate({ id: c.id!, approved: true })}>{t("certificationReview.approve")}</Button>
+                        <Button type="button" size="sm" variant="outline" disabled={reviewCert.isPending} onClick={() => reviewCert.mutate({ id: c.id!, approved: false })}>{t("certificationReview.reject")}</Button>
+                      </>
+                    ) : !c.reviewStatus || c.reviewStatus === "APPROVED" ? (
+                      <IconButton tooltip={t("gym.trainers.editCert")} onClick={() => editCert(c)} className="size-8 text-muted-foreground hover:text-primary"><Pencil className="size-3.5" /></IconButton>
+                    ) : null}
                     <IconButton tooltip={t("gym.trainers.deleteCert")} onClick={() => c.id && delCert.mutate(c.id)} className="size-8 text-muted-foreground hover:text-destructive"><Trash2 className="size-3.5" /></IconButton>
                   </div>
                 </div>
@@ -159,15 +188,23 @@ function PtCredentialsDialog({ pt, onClose }: { pt: GymPtResponse; onClose: () =
           )}
           {showCertForm && (
             <div className="mt-2 p-3 bg-primary/10 rounded-lg border border-primary/20 space-y-2.5">
-              <Input value={cName} onChange={e => setCName(e.target.value)} placeholder={t("gym.trainers.certNameLabel")} className="h-9" />
-              <Input value={cOrg} onChange={e => setCOrg(e.target.value)} placeholder={t("gym.trainers.certOrgLabel")} className="h-9" />
+              <Input value={cName} onChange={e => setCName(e.target.value)} maxLength={200} placeholder={t("gym.trainers.certNameLabel")} className="h-9" />
+              <Input value={cOrg} onChange={e => setCOrg(e.target.value)} maxLength={200} placeholder={t("gym.trainers.certOrgLabel")} className="h-9" />
               <div className="grid grid-cols-2 gap-2">
-                <DatePicker value={cIssue} onChange={(v) => setCIssue(v ?? "")} placeholder={t("gym.trainers.issueDate")} className="h-9" />
-                <DatePicker value={cExpiry} onChange={(v) => setCExpiry(v ?? "")} placeholder={t("gym.trainers.expiryDate")} className="h-9" />
+                <label className="min-w-0 space-y-1 text-xs font-semibold">
+                  <span>{t("gym.trainers.issueDate")}</span>
+                  <Input type="date" value={cIssue} onChange={e => setCIssue(e.target.value)} className="h-9 px-2.5" />
+                </label>
+                <label className="min-w-0 space-y-1 text-xs font-semibold">
+                  <span>{t("gym.trainers.expiryDate")}</span>
+                  <Input type="date" value={cExpiry} onChange={e => setCExpiry(e.target.value)} min={cIssue || undefined}
+                    aria-invalid={invalidCertDates} aria-describedby={invalidCertDates ? "gym-cert-date-error" : undefined} className="h-9 px-2.5" />
+                </label>
               </div>
-              <FileUpload value={cUrl} onChange={setCUrl} folder="certifications" label={t("gym.trainers.uploadCert")} />
+              {invalidCertDates && <p id="gym-cert-date-error" role="alert" className="text-xs text-destructive">{t("gym.trainers.certDateRange")}</p>}
+              <FileUpload value={cUrl} onChange={setCUrl} folder="documents" label={t("gym.trainers.uploadCert")} />
               <div className="flex gap-2">
-                <Button onClick={submitCert} disabled={saveCert.isPending} className="h-8 px-4 bg-primary hover:bg-primary/90 text-primary-foreground text-xs gap-1.5">
+                <Button onClick={submitCert} disabled={saveCert.isPending || invalidCertDates} className="h-8 px-4 bg-primary hover:bg-primary/90 text-primary-foreground text-xs gap-1.5">
                   {saveCert.isPending && <Loader2 className="size-3.5 animate-spin" />} {t("common.actions.save")}
                 </Button>
                 <Button onClick={resetCert} className="h-8 px-4 bg-card border border-border text-muted-foreground hover:bg-muted/40 shadow-none text-xs">{t("common.actions.cancel")}</Button>
@@ -225,15 +262,49 @@ export default function GymPtsPage() {
   // form fields
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
+  const emailInput = useRef<HTMLInputElement>(null);
   const [password, setPassword] = useState("");
   const [phone, setPhone] = useState("");
+  const [phoneSubmitted, setPhoneSubmitted] = useState(false);
+  const phoneInput = useRef<HTMLInputElement>(null);
+  const phoneError = phone.trim() && !isVietnamPhone(phone)
+    ? t("common.validation.phone")
+    : editing && phoneSubmitted && !phone.trim() ? t("gym.trainers.phoneRequired") : "";
   const [displayName, setDisplayName] = useState("");
   /** id chi nhánh dạng chuỗi — MultiSelect làm việc với string[]. */
   const [branchIds, setBranchIds] = useState<string[]>([]);
   const [bio, setBio] = useState("");
   const [specialization, setSpecialization] = useState("");
   const [serviceArea, setServiceArea] = useState("");
+  const [birthDate, setBirthDate] = useState("");
   const [experienceYears, setExperienceYears] = useState("");
+  const birthDateInput = useRef<HTMLInputElement>(null);
+  const experienceInput = useRef<HTMLInputElement>(null);
+  const today = todayIso();
+  const birthDateChanged = birthDate !== (editing?.birthDate ?? "");
+  const enteredYears = experienceYears.trim();
+  const experienceChanged = enteredYears !== String(editing?.experienceYears ?? "");
+  const age = /^\d{4}-\d{2}-\d{2}$/.test(birthDate)
+    ? Number(today.slice(0, 4)) - Number(birthDate.slice(0, 4)) - Number(today.slice(5) < birthDate.slice(5))
+    : null;
+  const maxExperience = age != null && age >= 18 ? age - 18 : null;
+  let birthDateError = "";
+  if (birthDateChanged && birthDate && (age == null || age < 18 || birthDate < "1900-01-01")) {
+    birthDateError = t("gym.trainers.birthDateAdult");
+  } else if (!birthDate && (editing?.birthDate || (experienceChanged && enteredYears))) {
+    birthDateError = t("gym.trainers.birthDateRequired");
+  }
+  let experienceError = "";
+  if ((birthDateChanged || experienceChanged) && enteredYears) {
+    const years = Number(enteredYears);
+    if (!/^\d+$/.test(enteredYears) || !Number.isSafeInteger(years) || years < 1) {
+      experienceError = t("gym.trainers.experienceYearsInteger");
+    } else if (maxExperience != null && years > maxExperience) {
+      experienceError = maxExperience === 0
+        ? t("gym.trainers.experienceYearsTooYoung")
+        : t("gym.trainers.experienceYearsMaximum", { years: maxExperience });
+    }
+  }
   // Bug 15: chứng chỉ nhập ngay khi tạo PT (BE yêu cầu PT tồn tại trước nên
   // gom danh sách ở client, tạo PT xong mới lần lượt gọi addPtCert).
   const [newCerts, setNewCerts] = useState<PtCertInput[]>([]);
@@ -242,12 +313,14 @@ export default function GymPtsPage() {
   const [ncIssue, setNcIssue] = useState("");
   const [ncExpiry, setNcExpiry] = useState("");
   const [ncUrl, setNcUrl] = useState("");
+  const invalidNewCertDates = Boolean(ncIssue && ncExpiry && ncExpiry < ncIssue);
 
   function resetNewCertDraft() {
     setNcName(""); setNcOrg(""); setNcIssue(""); setNcExpiry(""); setNcUrl("");
   }
   function addNewCert() {
     if (!ncName.trim()) { toast({ type: "warning", title: t("gym.trainers.certNameRequired") }); return; }
+    if (invalidNewCertDates) return;
     setNewCerts((prev) => [...prev, {
       name: ncName.trim(),
       issuingOrganization: ncOrg.trim() || undefined,
@@ -304,12 +377,14 @@ export default function GymPtsPage() {
     mutationFn: async () => {
       if (editing?.id != null) {
         const payload: UpdateGymPtInput = {
+          email: email.trim().toLowerCase() !== (editing.email ?? "").toLowerCase() ? email.trim() : undefined,
           displayName: displayName.trim(),
           bio: bio.trim() || undefined,
           specialization: specialization.trim() || undefined,
           serviceArea: serviceArea.trim() || undefined,
-          experienceYears: experienceYears ? Number(experienceYears) : undefined,
-          // Gửi cả chuỗi rỗng (khác undefined) để xoá được số điện thoại đang có.
+          birthDate: birthDateChanged ? birthDate : undefined,
+          experienceYears: experienceChanged && enteredYears ? Number(enteredYears) : undefined,
+          clearExperienceYears: experienceChanged && !enteredYears ? true : undefined,
           phone: phone.trim(),
         };
         return gymService.updatePt(editing.id, payload);
@@ -323,7 +398,8 @@ export default function GymPtsPage() {
         bio: bio.trim() || undefined,
         specialization: specialization.trim() || undefined,
         serviceArea: serviceArea.trim() || undefined,
-        experienceYears: experienceYears ? Number(experienceYears) : undefined,
+        birthDate: birthDate || undefined,
+        experienceYears: enteredYears ? Number(enteredYears) : undefined,
         branchIds: branchIds.map(Number),
       };
       const created = await gymService.createPt(payload);
@@ -346,7 +422,7 @@ export default function GymPtsPage() {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["gym-pts"] });
       closeForm();
-      toast({ type: "success", title: editing ? t("gym.trainers.updated") : t("gym.trainers.created") });
+      toast({ type: "success", title: editing ? t("gym.trainers.updated") : t("gym.trainers.createdVerifyEmail") });
     },
     onError: (e) => toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) })
   });
@@ -364,7 +440,9 @@ export default function GymPtsPage() {
   function openCreate() {
     setEditing(null);
     setUsername(""); setEmail(""); setPassword(""); setPhone("");
+    setPhoneSubmitted(false);
     setDisplayName(""); setBio(""); setSpecialization(""); setServiceArea(""); setExperienceYears("");
+    setBirthDate("");
     // Chỉ có đúng một chi nhánh đang hoạt động thì chọn sẵn — không bắt bấm thừa.
     setBranchIds(activeBranches.length === 1 ? [String(activeBranches[0].id)] : []);
     setNewCerts([]); resetNewCertDraft();
@@ -372,17 +450,24 @@ export default function GymPtsPage() {
   }
   function openEdit(pt: GymPtResponse) {
     setEditing(pt);
+    setEmail(pt.email ?? "");
     setDisplayName(pt.displayName ?? ""); setBio(pt.bio ?? "");
     setSpecialization(pt.specialization ?? ""); setServiceArea(pt.serviceArea ?? "");
     setExperienceYears(pt.experienceYears != null ? String(pt.experienceYears) : "");
+    setBirthDate(pt.birthDate ?? "");
     setPhone(pt.phone ?? "");
+    setPhoneSubmitted(false);
     setFormOpen(true);
   }
   function closeForm() { setFormOpen(false); setEditing(null); }
   function save() {
+    if ((email.trim() || !editing || editing.email) && !emailInput.current?.reportValidity()) return;
     if (!editing) {
       if (!username.trim() || !email.trim() || !password) {
         toast({ type: "warning", title: t("gym.trainers.credentialsRequired") }); return;
+      }
+      if (!/^[A-Za-z0-9._-]{3,50}$/.test(username.trim())) {
+        toast({ type: "warning", title: t("gym.trainers.usernameRule") }); return;
       }
       // Khớp rule @StrongPassword phía BE: 8-100 ký tự, có ít nhất 1 chữ và 1 số
       if (password.length < 8 || password.length > 100 || !/[A-Za-z]/.test(password) || !/\d/.test(password)) {
@@ -394,11 +479,13 @@ export default function GymPtsPage() {
       }
     }
     if (!displayName.trim()) { toast({ type: "warning", title: t("gym.trainers.displayNameRequired") }); return; }
-    // Số điện thoại không bắt buộc ở đây, nhưng đã điền thì phải gọi được —
-    // chặn tại chỗ thay vì để BE trả 400 sau một vòng gọi mạng.
-    if (phone.trim() && !isVietnamPhone(phone)) {
-      toast({ type: "warning", title: t("common.validation.phone") }); return;
+    if ((editing && !phone.trim()) || phoneError) {
+      setPhoneSubmitted(true);
+      phoneInput.current?.focus();
+      return;
     }
+    if (birthDateError) { birthDateInput.current?.focus(); return; }
+    if (experienceError) { experienceInput.current?.focus(); return; }
     saveMut.mutate();
   }
 
@@ -415,6 +502,7 @@ export default function GymPtsPage() {
           </Button>
         </div>
 
+        <PendingPtCertifications />
         <div className="bg-card rounded-2xl border border-border shadow-sm p-5">
           {/*
             Lọc PT theo chi nhánh. Gym nhiều cơ sở thì "gym có ai" là câu hỏi
@@ -479,6 +567,9 @@ export default function GymPtsPage() {
                           {pt.displayName ?? pt.username}
                         </p>
                         <p className="text-[10px] text-muted-foreground">@{pt.username}</p>
+                        {pt.emailVerified === false && (
+                          <p className="text-xs font-medium text-warning">{t("gym.trainers.emailPending")}</p>
+                        )}
                       </div>
                     </div>
                   ),
@@ -624,19 +715,29 @@ export default function GymPtsPage() {
       <Dialog open={formOpen} title={editing ? t("gym.trainers.editTitle") : t("gym.trainers.addTitle")} onClose={closeForm}>
         <div className="space-y-4">
           {editing?.id ? <PtScheduleCalendar ptId={editing.id} source="gym" compact /> : null}
+          {editing && (
+            <div>
+              <label htmlFor="gym-pt-email" className="mb-1.5 block text-xs font-semibold text-muted-foreground">{t("auth.email")}</label>
+              <Input id="gym-pt-email" ref={emailInput} value={email} onChange={(e) => setEmail(e.target.value)}
+                type="email" required={Boolean(editing.email)} maxLength={255} aria-describedby="gym-pt-email-hint" />
+              <p id="gym-pt-email-hint" className="mt-1 text-xs text-muted-foreground">{t("gym.trainers.emailChangeHint")}</p>
+            </div>
+          )}
           {!editing && (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.accountLabel")} <span className="text-destructive">*</span></label>
-                <Input value={username} onChange={e => setUsername(e.target.value)} placeholder="pt_username" />
+                <label htmlFor="gym-pt-username" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.accountLabel")} <span className="text-destructive">*</span></label>
+                <Input id="gym-pt-username" value={username} onChange={e => setUsername(e.target.value)} maxLength={50} placeholder="pt_username" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("auth.email")} <span className="text-destructive">*</span></label>
-                <Input value={email} onChange={e => setEmail(e.target.value)} type="email" placeholder="pt@email.com" />
+                <label htmlFor="gym-pt-email" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("auth.email")} <span className="text-destructive">*</span></label>
+                <Input id="gym-pt-email" ref={emailInput} value={email} onChange={e => setEmail(e.target.value)}
+                  type="email" maxLength={255} placeholder="pt@email.com" aria-describedby="gym-pt-email-hint" />
+                <p id="gym-pt-email-hint" className="mt-1 text-xs text-muted-foreground">{t("gym.trainers.emailVerificationHint")}</p>
               </div>
               <div>
-                <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.passwordLabel")} <span className="text-destructive">*</span></label>
-                <Input value={password} onChange={e => setPassword(e.target.value)} type="password" placeholder="••••••••" />
+                <label htmlFor="gym-pt-password" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.passwordLabel")} <span className="text-destructive">*</span></label>
+                <Input id="gym-pt-password" value={password} onChange={e => setPassword(e.target.value)} type="password" maxLength={100} placeholder="••••••••" />
               </div>
             </div>
           )}
@@ -664,37 +765,54 @@ export default function GymPtsPage() {
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.displayNameLabel")} <span className="text-destructive">*</span></label>
-              <Input value={displayName} onChange={e => setDisplayName(e.target.value)} placeholder={t("gym.trainers.displayNamePlaceholder")} />
+              <label htmlFor="gym-pt-display-name" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.displayNameLabel")} <span className="text-destructive">*</span></label>
+              <Input id="gym-pt-display-name" value={displayName} onChange={e => setDisplayName(e.target.value)} maxLength={120} placeholder={t("gym.trainers.displayNamePlaceholder")} />
             </div>
             {/* Sửa được cả khi tạo lẫn khi cập nhật — PT đổi số thì gym sửa ở đây. */}
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.phone")}</label>
-              <Input type="tel" inputMode="tel" value={phone} onChange={e => setPhone(e.target.value)} placeholder="0901 234 567" />
-              {phone.trim() && !isVietnamPhone(phone) && (
-                <p className="mt-1.5 text-[11px] font-semibold text-destructive">
-                  {t("common.validation.phone")}
+              <label htmlFor="gym-pt-phone" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.phone")}{editing ? " *" : ""}</label>
+              <Input id="gym-pt-phone" ref={phoneInput} type="tel" inputMode="tel" required={Boolean(editing)}
+                aria-invalid={Boolean(phoneError)} aria-describedby={phoneError ? "gym-pt-phone-error" : undefined}
+                value={phone} onChange={e => setPhone(e.target.value)} placeholder="0901 234 567" />
+              {phoneError && (
+                <p id="gym-pt-phone-error" role="alert" className="mt-1.5 text-xs font-semibold text-destructive">
+                  {phoneError}
                 </p>
               )}
             </div>
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.specialization")}</label>
-              <Input value={specialization} onChange={e => setSpecialization(e.target.value)} placeholder="Gym & Fitness" />
+              <label htmlFor="gym-pt-birth-date" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.birthDateLabel")}</label>
+              <Input id="gym-pt-birth-date" ref={birthDateInput} type="date" min="1900-01-01" max={today}
+                value={birthDate} onChange={e => setBirthDate(e.target.value)}
+                aria-invalid={Boolean(birthDateError)} aria-describedby={birthDateError ? "gym-pt-birth-date-error" : undefined} />
+              {birthDateError && <p id="gym-pt-birth-date-error" role="alert" className="mt-1.5 text-xs font-semibold text-destructive">{birthDateError}</p>}
             </div>
             <div>
-              <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.experienceYearsLabel")}</label>
-              <Input value={experienceYears} onChange={e => setExperienceYears(e.target.value.replace(/[^0-9]/g, ""))} inputMode="numeric" placeholder="3" />
+              <label htmlFor="gym-pt-experience" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.experienceYearsLabel")}</label>
+              <Input id="gym-pt-experience" ref={experienceInput} value={experienceYears}
+                onChange={e => setExperienceYears(e.target.value)} inputMode="numeric" placeholder="3"
+                aria-invalid={Boolean(experienceError)} aria-describedby="gym-pt-experience-feedback" />
+              <p id="gym-pt-experience-feedback" role={experienceError ? "alert" : undefined}
+                className={`mt-1.5 text-xs ${experienceError ? "font-semibold text-destructive" : "text-muted-foreground"}`}>
+                {experienceError || (maxExperience == null ? t("gym.trainers.experienceYearsHint")
+                  : maxExperience === 0 ? t("gym.trainers.experienceYearsTooYoung")
+                    : t("gym.trainers.experienceYearsRange", { years: maxExperience }))}
+              </p>
             </div>
+          </div>
+          <div>
+            <label htmlFor="gym-pt-specialization" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.specialization")}</label>
+            <Input id="gym-pt-specialization" value={specialization} onChange={e => setSpecialization(e.target.value)} maxLength={255} placeholder="Gym & Fitness" />
           </div>
           <div>
             <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.serviceAreaLabel")}</label>
-            <Input value={serviceArea} onChange={e => setServiceArea(e.target.value)} placeholder={t("gym.branches.cityPlaceholder")} />
+            <Input value={serviceArea} onChange={e => setServiceArea(e.target.value)} maxLength={255} placeholder={t("gym.branches.cityPlaceholder")} />
           </div>
           <div>
             <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.trainers.bioLabel")}</label>
-            <Textarea value={bio} onChange={e => setBio(e.target.value)} rows={3} placeholder={t("gym.trainers.bioPlaceholder")} />
+            <Textarea value={bio} onChange={e => setBio(e.target.value)} maxLength={2000} rows={3} placeholder={t("gym.trainers.bioPlaceholder")} />
           </div>
 
           {/* Bug 15: thêm chứng chỉ ngay khi tạo PT — trước đây phải tạo xong
@@ -728,14 +846,22 @@ export default function GymPtsPage() {
                 </div>
               )}
               <div className="space-y-2">
-                <Input value={ncName} onChange={e => setNcName(e.target.value)} placeholder={t("gym.trainers.certNamePlaceholder")} className="h-9" />
-                <Input value={ncOrg} onChange={e => setNcOrg(e.target.value)} placeholder={t("gym.trainers.certOrgLabel")} className="h-9" />
+                <Input value={ncName} onChange={e => setNcName(e.target.value)} maxLength={200} placeholder={t("gym.trainers.certNamePlaceholder")} className="h-9" />
+                <Input value={ncOrg} onChange={e => setNcOrg(e.target.value)} maxLength={200} placeholder={t("gym.trainers.certOrgLabel")} className="h-9" />
                 <div className="grid grid-cols-2 gap-2">
-                  <DatePicker value={ncIssue} onChange={(v) => setNcIssue(v ?? "")} placeholder={t("gym.trainers.issueDate")} className="h-9" />
-                  <DatePicker value={ncExpiry} onChange={(v) => setNcExpiry(v ?? "")} placeholder={t("gym.trainers.expiryDate")} className="h-9" />
+                  <label className="min-w-0 space-y-1 text-xs font-semibold">
+                    <span>{t("gym.trainers.issueDate")}</span>
+                    <Input type="date" value={ncIssue} onChange={e => setNcIssue(e.target.value)} className="h-9 px-2.5" />
+                  </label>
+                  <label className="min-w-0 space-y-1 text-xs font-semibold">
+                    <span>{t("gym.trainers.expiryDate")}</span>
+                    <Input type="date" value={ncExpiry} onChange={e => setNcExpiry(e.target.value)} min={ncIssue || undefined}
+                      aria-invalid={invalidNewCertDates} aria-describedby={invalidNewCertDates ? "gym-new-cert-date-error" : undefined} className="h-9 px-2.5" />
+                  </label>
                 </div>
-                <FileUpload value={ncUrl} onChange={setNcUrl} folder="certifications" label={t("gym.trainers.uploadCert")} />
-                <Button onClick={addNewCert} className="h-8 px-4 bg-card border border-border text-primary hover:bg-primary/5 shadow-none text-xs gap-1">
+                {invalidNewCertDates && <p id="gym-new-cert-date-error" role="alert" className="text-xs text-destructive">{t("gym.trainers.certDateRange")}</p>}
+                <FileUpload value={ncUrl} onChange={setNcUrl} folder="documents" label={t("gym.trainers.uploadCert")} />
+                <Button onClick={addNewCert} disabled={invalidNewCertDates} className="h-8 px-4 bg-card border border-border text-primary hover:bg-primary/5 shadow-none text-xs gap-1">
                   <Plus className="size-3.5" /> {t("gym.trainers.addToList")}
                 </Button>
               </div>

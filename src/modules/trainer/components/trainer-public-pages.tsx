@@ -22,6 +22,8 @@ import {
   ResultCardExcerpt,
   ResultCardMeta,
 } from "@/shared/components/common/result-card";
+import { isSampleListing, SampleFeedback } from "@/modules/review/components/sample-feedback";
+import { RankingsDialog } from "@/modules/review/components/rankings-dialog";
 import { PublicReviews } from "@/modules/review/components/public-reviews";
 import {
   Select,
@@ -82,7 +84,7 @@ export function TrainersDirectoryPage() {
   const [serviceArea, setServiceArea] = useState("");
   const [params, setParams] = useState<{ keyword?: string; specialization?: string[]; serviceArea?: string }>({});
   // UC-008: sắp xếp kết quả — sort theo field entity (BE Spring Pageable).
-  const [sort, setSort] = useState("createdAt,desc");
+  const [sort, setSort] = useState("avgRating,id,desc");
   // Phân trang server-side: `GET /marketplace/pts` nhận page/size/sort (Pageable).
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
@@ -191,16 +193,19 @@ export function TrainersDirectoryPage() {
                 <h1 className="text-2xl font-bold text-foreground">{t("marketplace.trainersTitle")}</h1>
                 <p className="text-sm text-muted-foreground mt-0.5">{t("marketplace.trainersSubtitle", { count: total })}</p>
               </div>
-              <Select value={sort} onValueChange={setSort}>
-                <SelectTrigger className="h-10 w-52"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="createdAt,desc">{t("marketplace.sortNewest")}</SelectItem>
-                  {/* UC-008 (V51): sort theo cột denorm avg_rating */}
-                  <SelectItem value="avgRating,desc">{t("marketplace.sortTopRated")}</SelectItem>
-                  <SelectItem value="displayName,asc">{t("marketplace.sortNameAsc")}</SelectItem>
-                  <SelectItem value="experienceYears,desc">{t("marketplace.sortMostExperience")}</SelectItem>
-                </SelectContent>
-              </Select>
+              <div className="flex flex-wrap items-center gap-2">
+                <RankingsDialog scope="trainers" />
+                <Select value={sort} onValueChange={setSort}>
+                  <SelectTrigger className="h-10 w-52"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="createdAt,desc">{t("marketplace.sortNewest")}</SelectItem>
+                    {/* UC-008 (V51): sort theo cột denorm avg_rating */}
+                    <SelectItem value="avgRating,id,desc">{t("marketplace.sortTopRated")}</SelectItem>
+                    <SelectItem value="displayName,asc">{t("marketplace.sortNameAsc")}</SelectItem>
+                    <SelectItem value="experienceYears,desc">{t("marketplace.sortMostExperience")}</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
             {query.isLoading ? (
@@ -286,12 +291,16 @@ function TrainerCard({
           <SmartImage
             src={pt.avatarUrl}
             alt={pt.displayName ?? ""}
-            className="h-40 w-full object-cover"
+            className={`h-40 w-full object-cover ${isSampleListing(pt.bio) ? "object-top" : ""}`}
             fallbackClassName="h-40 w-full bg-transparent text-primary-foreground"
             fallback={<UserRound className="size-14 opacity-90" />}
           />
           {/* Bug 14: badge data-driven — chỉ hiện khi PT thật sự được xác thực. */}
-          {pt.verified && (
+          {isSampleListing(pt.bio) ? (
+            <span className="absolute left-3 top-3 rounded-full bg-card px-2 py-0.5 text-xs font-semibold text-foreground">
+              {t("marketplace.sampleLabel")}
+            </span>
+          ) : pt.verified && (
             <span className="absolute left-3 top-3 inline-flex items-center gap-1 rounded-full bg-success px-2 py-0.5 text-[10px] font-bold text-success-foreground">
               <ShieldCheck className="size-3" /> {t("marketplace.verifiedShort")}
             </span>
@@ -315,7 +324,7 @@ function TrainerCard({
            "Xem chi tiết" chiếm cả hàng như trước.
            Card không có `branches` (API danh sách không trả) nên đi bằng gymId —
            `ptId` để chính popup mua vé tự hỏi hồ sơ PT rồi thu hẹp chi nhánh. */
-        canBook && pt.gymId != null ? (
+        canBook && pt.gymId != null && !isSampleListing(pt.bio) ? (
           <div className="flex w-full gap-2">
             <Button asChild variant="outline" className="h-10 flex-1">
               <Link href={`/trainers/${pt.id}`}>{t("common.actions.viewDetail")}</Link>
@@ -441,7 +450,7 @@ export function TrainerPublicDetailPage({ userId }: { userId: number }) {
               <div className="flex items-center gap-2">
                 <h1 className="text-3xl font-black">{pt.displayName}</h1>
                 {/* Bug 14: tick xác thực data-driven. */}
-                {pt.verified && <BadgeCheck className="size-6 text-primary-foreground/80" />}
+                {!isSampleListing(pt.bio) && pt.verified && <BadgeCheck className="size-6 text-primary-foreground/80" />}
               </div>
               {pt.specialization && (
                 <span className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-card/15 px-3 py-1 text-sm font-bold">
@@ -497,27 +506,30 @@ export function TrainerPublicDetailPage({ userId }: { userId: number }) {
 
             <h2 className="mt-8 flex items-center gap-2 text-lg font-bold text-foreground"><Award className="size-5 text-primary" /> {t("marketplace.certsAndDiplomas")}</h2>
             {certCount ? (
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                {pt.certifications!.map((cert) => (
-                  <article key={cert.id} className="rounded-xl border border-border bg-muted/40 p-4">
-                    <div className="flex items-start gap-3">
-                      <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><ShieldCheck className="size-4.5" /></div>
-                      <div className="min-w-0">
-                        <h3 className="font-bold text-foreground">{cert.name}</h3>
-                        {cert.issuingOrganization && <p className="text-sm text-muted-foreground">{cert.issuingOrganization}</p>}
-                        <p className="mt-1 text-xs text-muted-foreground">
-                          {cert.issueDate ? t("marketplace.issuedOn", { date: cert.issueDate }) : ""}{cert.expiryDate ? ` · HH: ${cert.expiryDate}` : ""}
-                        </p>
-                        {cert.credentialUrl && (
-                          <a href={cert.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
-                            <ExternalLink className="size-3" /> {t("marketplace.viewCert")}
-                          </a>
-                        )}
+              <>
+                <p className="mt-2 text-sm text-muted-foreground">{t("marketplace.certificationSource")}</p>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {pt.certifications!.map((cert) => (
+                    <article key={cert.id} className="rounded-xl border border-border bg-muted/40 p-4">
+                      <div className="flex items-start gap-3">
+                        <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Award aria-hidden="true" className="size-4.5" /></div>
+                        <div className="min-w-0">
+                          <h3 className="font-bold text-foreground">{cert.name}</h3>
+                          {cert.issuingOrganization && <p className="text-sm text-muted-foreground">{cert.issuingOrganization}</p>}
+                          <p className="mt-1 text-xs text-muted-foreground">
+                            {cert.issueDate ? t("marketplace.issuedOn", { date: cert.issueDate }) : ""}{cert.expiryDate ? ` · HH: ${cert.expiryDate}` : ""}
+                          </p>
+                          {cert.credentialUrl && (
+                            <a href={cert.credentialUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-primary hover:underline">
+                              <ExternalLink className="size-3" /> {t("marketplace.viewCert")}
+                            </a>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  </article>
-                ))}
-              </div>
+                    </article>
+                  ))}
+                </div>
+              </>
             ) : (
               <p className="mt-3 text-sm text-muted-foreground">{t("marketplace.noPublishedCerts")}</p>
             )}
@@ -560,7 +572,7 @@ export function TrainerPublicDetailPage({ userId }: { userId: number }) {
                   tắt), `ptId=` để popup mua vé thu hẹp chi nhánh về đúng chi nhánh
                   PT này dạy và cảnh báo trước nếu PT chưa có khung giờ nào.
                   Chỉ khách hàng mới mua được vé. */}
-              {isCustomer && pt.id != null && pt.gymId != null && (
+              {isCustomer && pt.id != null && pt.gymId != null && !isSampleListing(pt.bio) && (
                 bookable ? (
                   <>
                     <Link
@@ -615,7 +627,7 @@ export function TrainerPublicDetailPage({ userId }: { userId: number }) {
         </div>
 
         {/* UC-009: đánh giá công khai từ khách đã đặt buổi tập với PT này. */}
-        {pt.id != null && (
+        {isSampleListing(pt.bio) ? <SampleFeedback scope="pt" /> : pt.id != null && (
           <PublicReviews
             scope="pt"
             targetId={pt.id}

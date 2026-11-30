@@ -7,8 +7,21 @@ test.beforeEach(async ({ page }) => {
     let data: unknown = [];
     if (url.pathname === "/api/marketplace/pts/11") data = {
       id: 11, displayName: "Trainer Test", gymId: 1, gymName: "Gym Test", branches: [{ id: 22, name: "Branch A" }],
-      certifications: [], averageRating: 4.8, reviewCount: 0, verified: true,
+      certifications: [], averageRating: 4.8, reviewCount: 1, verified: true,
     };
+    if (url.pathname === "/api/reviews/pt/11") data = {
+      content: [{
+        id: 101, targetType: "PT", ptProfileId: 11, ptName: "Trainer Test", gymName: "Gym Test",
+        customerName: "Hội viên thử", rating: 5, comment: "Hướng dẫn kỹ và đúng giờ.",
+        status: "VISIBLE", createdAt: "2026-10-12T09:00:00",
+      }],
+      page: 0, size: 5, totalPages: 1, totalElements: 1, last: true,
+    };
+    if (url.pathname === "/api/reviews/pt/11/rating") data = {
+      targetType: "PT", targetId: 11, averageRating: 4.8, totalReviews: 1,
+      rating1Count: 0, rating2Count: 0, rating3Count: 0, rating4Count: 0, rating5Count: 1,
+    };
+    if (url.pathname === "/api/notifications/unread-count") data = { count: 0 };
     if (url.pathname === "/api/marketplace/pts/11/schedule") {
       const date = url.searchParams.get("from")!;
       data = { ptId: 11, branchId: 22, timezone: "Asia/Ho_Chi_Minh", updatedAt: "2026-10-13T10:00:00",
@@ -20,8 +33,7 @@ test.beforeEach(async ({ page }) => {
         }],
       };
     }
-    await route.fulfill({ contentType: "application/json", headers: { "access-control-allow-origin": "*" },
-      body: JSON.stringify({ success: true, data }) });
+    await route.fulfill({ json: { success: true, data } });
   });
 });
 
@@ -30,16 +42,16 @@ for (const viewport of [{ width: 1440, height: 1000 }, { width: 390, height: 844
     await page.setViewportSize(viewport);
     await page.goto("/trainers/11");
     const calendar = page.getByRole("region", { name: /Lịch làm việc PT|Trainer schedule/ });
+    const visibleSlot = (time: string) => calendar.getByText(time, { exact: true }).filter({ visible: true });
     await expect(calendar).toBeVisible();
-    await expect(calendar.getByText("08:00–09:00", { exact: true })).toBeVisible();
-    await expect(calendar.getByText("09:00–10:00", { exact: true })).toBeVisible();
-    await expect(calendar.getByText("10:00–11:00", { exact: true })).toBeVisible();
+    await expect(visibleSlot("08:00–09:00")).toBeVisible();
+    await expect(visibleSlot("09:00–10:00")).toBeVisible();
+    await expect(visibleSlot("10:00–11:00")).toBeVisible();
     const changed = page.waitForRequest(request => request.url().includes("/schedule?") && request.method() === "GET");
     await calendar.getByRole("button", { name: /Tuần sau|Next week/ }).click();
     await changed;
-    await expect(calendar.getByText("08:00–09:00", { exact: true })).toBeVisible();
+    await expect(visibleSlot("08:00–09:00")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-    await calendar.screenshot({ path: `node_modules/.cache/pt-schedule-${viewport.width}.png` });
   });
 }
 

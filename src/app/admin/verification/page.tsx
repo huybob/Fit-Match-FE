@@ -10,6 +10,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { adminService } from "@/services/admin.service";
 import type { PtVerificationResponse, GymVerificationResponse } from "@/types/Admin";
 import { Button } from "@/shared/components/ui/button";
+import { Input } from "@/shared/components/ui/input";
 import { useToast } from "@/lib/toast-provider";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { openSecureFile } from "@/shared/utils/secure-file.util";
@@ -24,6 +25,7 @@ import { NumberInput } from "@/shared/components/ui/number-input";
 import { Pagination } from "@/shared/components/ui/pagination";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { useTranslations } from "next-intl";
+import { GYM_VERIFICATION_DOCUMENT_TYPES } from "@/shared/utils/enum-label.util";
 import { DataTable } from "@/shared/components/common/data-table";
 import { UserAvatar } from "@/shared/components/common/user-avatar";
 
@@ -391,6 +393,7 @@ function GymVerificationDetail({ id, onBack }: { id: number; onBack: () => void 
   );
 
   const gym = data;
+  const missingContact = !gym?.address?.trim() || !gym?.phone?.trim();
   const st = gym?.verificationStatus ?? "PENDING";
   // B-8: BE requirePending chỉ nhận PENDING — REQUIRES_INFO phải chờ gym nộp lại (về PENDING).
   const canReview = st === "PENDING";
@@ -472,7 +475,7 @@ function GymVerificationDetail({ id, onBack }: { id: number; onBack: () => void 
                   <div key={i} className="flex items-center gap-3 p-3 rounded-lg bg-muted/40 border border-border">
                     <FileCheck className="size-4 text-primary shrink-0" />
                     <div className="flex-1 min-w-0">
-                      <p className="text-xs font-medium text-muted-foreground mb-0.5">{doc.documentType}</p>
+                      <p className="text-xs font-medium text-muted-foreground mb-0.5">{t(GYM_VERIFICATION_DOCUMENT_TYPES.find(({ type }) => type === doc.documentType)?.labelKey ?? "gym.verification.docLabel")}</p>
                       <p className="text-sm text-foreground truncate">{doc.fileUrl}</p>
                     </div>
                     <SecureFileLink url={doc.fileUrl} />
@@ -524,7 +527,8 @@ function GymVerificationDetail({ id, onBack }: { id: number; onBack: () => void 
               <div className="space-y-3">
                 {canReview && (
                   <>
-                    <Button onClick={() => approve.mutate()} disabled={approve.isPending} className="w-full gap-2 bg-success hover:bg-success text-success-foreground">
+                    {missingContact && <p className="text-sm text-warning">{t("admin.verification.missingGymContact")}</p>}
+                    <Button onClick={() => approve.mutate()} disabled={approve.isPending || missingContact} className="w-full gap-2 bg-success hover:bg-success text-success-foreground">
                       {approve.isPending ? <Loader2 className="size-4 animate-spin" /> : <CheckCircle className="size-4" />} {t("admin.verification.approveProfile")}
                     </Button>
                     <Button onClick={() => { setReason(""); setMode("request"); }} className="w-full gap-2 border border-warning/30 bg-warning-muted text-warning hover:bg-warning-muted shadow-none">
@@ -667,12 +671,19 @@ function WalletFreezePanel({ gymProfileId }: { gymProfileId: number }) {
 function GymVerificationQueue() {
   const t = useTranslations();
   const [statusFilter, setStatusFilter] = useState("PENDING");
+  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState("");
   const [page, setPage] = useState(0);
   const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["admin", "gym-verifications", statusFilter, page],
-    queryFn: () => adminService.listGymVerifications({ status: statusFilter, page, size: 10 }),
+    queryKey: ["admin", "gym-verifications", statusFilter, search, page],
+    queryFn: () => adminService.listGymVerifications({
+      status: statusFilter === "ALL" ? undefined : statusFilter,
+      search: search || undefined,
+      page,
+      size: 10,
+    }),
   });
 
   const items = data?.content ?? [];
@@ -692,14 +703,27 @@ function GymVerificationQueue() {
       </div>
 
       <div className="bg-card rounded-2xl border border-border p-5">
-        <div className="flex items-center justify-between mb-4">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-foreground">{t("admin.verification.recentApplications")}</h2>
+          <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={(event) => {
+            event.preventDefault();
+            setSearch(searchInput.trim());
+            setPage(0);
+          }}>
+            <Input type="search" className="h-9 w-full sm:w-56" maxLength={150}
+              aria-label={t("admin.verification.searchGym")} placeholder={t("admin.verification.searchGym")}
+              value={searchInput} onChange={(event) => {
+                setSearchInput(event.target.value);
+                if (!event.target.value) { setSearch(""); setPage(0); }
+              }} />
+            <Button type="submit" variant="outline" size="sm">{t("admin.verification.search")}</Button>
+          </form>
           {/* B-7: đủ trạng thái — REQUIRES_INFO/SUSPENDED để admin theo dõi bổ sung + kích hoạt lại */}
           <Select value={statusFilter} onValueChange={(v) => { setStatusFilter(v); setPage(0); }}>
             <SelectTrigger className="h-9 w-40 text-xs"><SelectValue placeholder={t("common.filters.allStatuses")} /></SelectTrigger>
             <SelectContent>
               {/* Sheet1#14 — xem ghi chú ở bảng PT phía trên. */}
-              <SelectItem value="">{t("common.filters.allStatuses")}</SelectItem>
+              <SelectItem value="ALL">{t("common.filters.allStatuses")}</SelectItem>
               <SelectItem value="PENDING">{t("admin.verification.status.PENDING")}</SelectItem>
               <SelectItem value="REQUIRES_INFO">{t("admin.verification.status.REQUIRES_INFO")}</SelectItem>
               <SelectItem value="APPROVED">{t("admin.verification.status.APPROVED")}</SelectItem>

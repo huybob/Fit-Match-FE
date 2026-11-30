@@ -14,6 +14,7 @@ import type { Media } from "@/types/Media";
 import { ImageGallery } from "@/shared/components/media/image-gallery";
 import { StarRatingInput } from "./star-rating-input";
 import { ReviewCreateDialog } from "./review-create-dialog";
+import { canReviewTrainer } from "../review-eligibility";
 import { useFormatters } from "@/i18n/use-formatters";
 import { useMySessions, useMyTickets } from "@/modules/ticket/hooks/use-ticket";
 import { addDays, fromIsoDate, todayIso } from "@/modules/ticket/calendar-date.util";
@@ -187,13 +188,22 @@ function PendingReviews({
   const pendingPt = useMemo(
     () =>
       (doneSessions.data ?? []).filter(
-        (session) =>
-          session.status === "DONE"
-          && session.ptProfileId != null
-          && !reviewed.sessionIds.has(session.id),
+        (session) => canReviewTrainer(session) && !reviewed.sessionIds.has(session.id),
       ),
     [doneSessions.data, reviewed.sessionIds],
   );
+
+  const eligibility = targetType === "GYM" ? usedUp : doneSessions;
+  if (eligibility.isError) {
+    return (
+      <EmptyState
+        title={t("review.loadError")}
+        description={toErrorMessage(eligibility.error)}
+        action={<Button variant="outline" onClick={() => eligibility.refetch()}>{t("common.actions.retry")}</Button>}
+      />
+    );
+  }
+  if (eligibility.isPending) return <LoadingSkeleton />;
 
   const items = targetType === "GYM" ? pendingGym : pendingPt;
   if (!items.length) return null;
@@ -322,9 +332,15 @@ function ReviewPage({
 
       {/* Chờ chấm điểm lên TRƯỚC danh sách đã chấm: đó là việc còn phải làm,
           còn danh sách dưới là việc đã xong. */}
-      {scope === "customer" && targetType ? (
-        <PendingReviews targetType={targetType} reviewed={reviewed} />
-      ) : null}
+      {scope === "customer" && targetType && (
+        reviewed.ready ? <PendingReviews targetType={targetType} reviewed={reviewed} /> : reviewed.error ? (
+          <EmptyState
+            title={t("review.loadError")}
+            description={toErrorMessage(reviewed.error)}
+            action={<Button variant="outline" onClick={() => reviewed.refetch()}>{t("common.actions.retry")}</Button>}
+          />
+        ) : <LoadingSkeleton />
+      )}
 
       {query.isLoading ? (
         <LoadingSkeleton />
