@@ -74,7 +74,7 @@ export const adminService = {
   rejectPtVerification: (id: number, payload: RejectRequest) =>
     api.postRaw(`/admin/pt-verifications/${id}/reject`, payload),
 
-  listGymVerifications: (params: PaginationParams & { status?: string }) =>
+  listGymVerifications: (params: PaginationParams & { status?: string; search?: string }) =>
     api.get<GymVerificationPage>("/admin/gym-verifications", { params }),
 
   getGymVerification: (id: number) =>

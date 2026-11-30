@@ -32,20 +32,24 @@ export const E2E = {
   customer2: { username: "cust.e2e2", password: "Password123!" },
 };
 
-/** yyyy-MM-dd của hôm nay + n ngày, theo giờ máy (đã chốt Asia/Ho_Chi_Minh ở BE). */
+const VN_DATE_FMT = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" });
+
+function formatVnDate(date: Date): string {
+  return VN_DATE_FMT.format(date);
+}
+
+/** yyyy-MM-dd của hôm nay + n ngày theo giờ Việt Nam (Asia/Ho_Chi_Minh). */
 export function dayOffset(days: number): string {
-  const d = new Date();
-  d.setDate(d.getDate() + days);
-  return d.toISOString().slice(0, 10);
+  return formatVnDate(new Date(Date.now() + days * 86_400_000));
 }
 
 /** Ngày gần nhất từ hôm nay + minOffset trở đi rơi vào một thứ cụ thể (1=T2..7=CN). */
 export function nextWeekday(isoDay: number, minOffset = 1): string {
   for (let i = minOffset; i < minOffset + 14; i += 1) {
-    const d = new Date();
-    d.setDate(d.getDate() + i);
-    const day = d.getDay() === 0 ? 7 : d.getDay();
-    if (day === isoDay) return d.toISOString().slice(0, 10);
+    const iso = dayOffset(i);
+    const utcDay = new Date(`${iso}T12:00:00Z`).getUTCDay();
+    const day = utcDay === 0 ? 7 : utcDay;
+    if (day === isoDay) return iso;
   }
   throw new Error(`Khong tim duoc thu ${isoDay}`);
 }

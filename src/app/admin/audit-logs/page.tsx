@@ -11,7 +11,6 @@ import { DateTimePicker } from "@/shared/components/ui/date-time-picker";
 import { useTranslations } from "next-intl";
 import { DataTable } from "@/shared/components/common/data-table";
 import { Pagination } from "@/shared/components/ui/pagination";
-import { TableEllipsis } from "@/shared/components/ui/table";
 import { useFormatters } from "@/i18n/use-formatters";
 
 
@@ -129,7 +128,17 @@ export default function AdminAuditLogsRoute() {
             header: t("admin.auditLogs.description"),
             hideBelow: "lg",
             cellClassName: "text-muted-foreground",
-            cell: (l) => <TableEllipsis>{l.description}</TableEllipsis>,
+            cell: (l) => {
+              const actionKey = `auditActions.${l.action}` as never;
+              return (
+                <details className="max-w-md">
+                  <summary className="cursor-pointer text-foreground">
+                    {t.has(actionKey) ? t(actionKey) : t("auditActions.other", { action: l.action ?? "—" })}
+                  </summary>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs">{l.description}</p>
+                </details>
+              );
+            },
           },
         ]}
         footer={

@@ -10,10 +10,11 @@ import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
 import { Button } from "@/shared/components/ui/button";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { downloadCsv } from "@/shared/utils/csv.util";
-import { Download } from "lucide-react";
+import { CalendarDays, ChartNoAxesCombined, Download, Wallet } from "lucide-react";
 import { DatePicker } from "@/shared/components/ui/date-picker";
 import { useTranslations } from "next-intl";
 import { ReportBarChart } from "./report-charts";
+import { todayIso } from "@/modules/ticket/calendar-date.util";
 
 // F-28: dùng formatter chung — hết copy-paste Intl.NumberFormat.
 const money = (v?: number) => formatCurrency(v ?? 0);
@@ -21,19 +22,16 @@ const money = (v?: number) => formatCurrency(v ?? 0);
 /* Nhãn trạng thái vé dùng chung ở common.ticketStatus.* */
 
 function firstOfMonth() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-}
-function today() {
-  return new Date().toISOString().slice(0, 10);
+  return `${todayIso().slice(0, 7)}-01`;
 }
 
 /** UC-076: màn báo cáo vận hành & tài chính (admin/finance toàn nền tảng, hoặc gym). */
 export function ReportPage({ scope }: { scope: "admin" | "gym" }) {
   const t = useTranslations();
   const [from, setFrom] = useState(firstOfMonth());
-  const [to, setTo] = useState(today());
-  const [applied, setApplied] = useState({ from: firstOfMonth(), to: today() });
+  const [to, setTo] = useState(todayIso());
+  const [applied, setApplied] = useState(() => ({ from: firstOfMonth(), to: todayIso() }));
+  const invalidRange = !from || !to || from > to;
 
   const query = useQuery({
     queryKey: ["report", scope, applied.from, applied.to],
@@ -45,27 +43,31 @@ export function ReportPage({ scope }: { scope: "admin" | "gym" }) {
   const r = query.data;
 
   return (
-    <div>
+    <div className="mx-auto w-full max-w-7xl">
       <PageHeader
-        title={t("reportPage.title")}
-        description={t("reportPage.subtitle")}
+        title={t(scope === "admin" ? "reportPage.platformTitle" : "reportPage.gymTitle")}
+        icon={scope === "admin" ? <ChartNoAxesCombined className="size-5" /> : <Wallet className="size-5" />}
       />
 
-      <div className="mb-6 flex flex-wrap items-end gap-3 rounded-2xl border border-border bg-card p-4">
-        <label className="grid gap-1 text-xs font-black uppercase text-muted-foreground">
+      <div className="mb-6 grid grid-cols-2 items-end gap-3 rounded-2xl border border-border bg-card p-4 sm:flex sm:flex-wrap sm:px-5">
+        <label className="grid min-w-0 gap-1 text-sm font-medium">
           {t("reportPage.fromDate")}
-          <DatePicker value={from} onChange={(v) => setFrom(v ?? "")} className="w-44" />
+          <DatePicker value={from} onChange={(v) => setFrom(v ?? "")} aria-label={t("reportPage.fromDate")}
+            className="min-w-0 w-full px-2.5 sm:w-40 sm:px-3.5" />
         </label>
-        <label className="grid gap-1 text-xs font-black uppercase text-muted-foreground">
+        <label className="grid min-w-0 gap-1 text-sm font-medium">
           {t("reportPage.toDate")}
-          <DatePicker value={to} onChange={(v) => setTo(v ?? "")} className="w-44" />
+          <DatePicker value={to} onChange={(v) => setTo(v ?? "")} aria-label={t("reportPage.toDate")}
+            className="min-w-0 w-full px-2.5 sm:w-40 sm:px-3.5" />
         </label>
-        <Button onClick={() => setApplied({ from, to })}>{t("reportPage.view")}</Button>
+        <Button disabled={invalidRange || query.isFetching} onClick={() => setApplied({ from, to })}>
+          <CalendarDays className="size-4" /> {t("reportPage.view")}
+        </Button>
         {/* E-12: xuất CSV báo cáo đang xem (client-side, BOM UTF-8 cho Excel) */}
         {r && (
           <Button
             variant="outline"
-            className="gap-2"
+            className="gap-2 sm:ml-auto"
             onClick={() =>
               downloadCsv(
                 `bao-cao-${scope}-${applied.from}_${applied.to}`,
@@ -92,6 +94,7 @@ export function ReportPage({ scope }: { scope: "admin" | "gym" }) {
             <Download className="size-4" /> {t("reportPage.exportCsv")}
           </Button>
         )}
+        {invalidRange && <p role="alert" className="col-span-2 w-full text-sm text-destructive">{t("reportPage.invalidRange")}</p>}
       </div>
 
       {query.isLoading ? (
@@ -109,12 +112,9 @@ function ReportBody({ report: r, showWallet }: { report: OperationalReport; show
   const t = useTranslations();
   return (
     <div className="space-y-6">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        {/* String(undefined) in ra chữ "undefined" ngay trên thẻ số liệu khi BE
-            trả thiếu field. money() và BreakdownTable đã chống bằng ?? — hai ô
-            đếm này thì chưa. */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <Stat label={t("reportPage.collected")} value={money(r.grossHeld)} featured />
         <Stat label={t("reportPage.totalBookings")} value={String(r.totalBookings ?? 0)} />
-        <Stat label={t("reportPage.collected")} value={money(r.grossHeld)} />
         <Stat label={t("reportPage.released")} value={money(r.releasedNet)} />
         <Stat label={t("reportPage.commission")} value={money(r.commission)} />
         <Stat label={t("reportPage.refunded")} value={money(r.refunded)} />
@@ -123,11 +123,11 @@ function ReportBody({ report: r, showWallet }: { report: OperationalReport; show
 
       {showWallet && (
         <div>
-          <h3 className="mb-2 text-sm font-black uppercase text-muted-foreground">{t("reportPage.walletNow")}</h3>
+          <h2 className="mb-3 text-base font-semibold">{t("reportPage.walletNow")}</h2>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <Stat label={t("wallet.available")} value={money(r.walletAvailable)} featured />
             <Stat label={t("reportPage.held")} value={money(r.walletHeld)} />
             <Stat label={t("wallet.pending")} value={money(r.walletPending)} />
-            <Stat label={t("wallet.available")} value={money(r.walletAvailable)} />
             <Stat label={t("reportPage.frozen")} value={money(r.walletFrozen)} />
           </div>
         </div>
@@ -150,6 +150,7 @@ function ReportBody({ report: r, showWallet }: { report: OperationalReport; show
         ]}
       />
 
+      <div className="grid min-w-0 gap-4 2xl:grid-cols-2">
       <ReportBarChart
         title={t("reportPage.bookingsByStatus")}
         data={Object.entries(r.bookingsByStatus ?? {}).map(([key, value]) => ({
@@ -163,19 +164,20 @@ function ReportBody({ report: r, showWallet }: { report: OperationalReport; show
         title={t("reportPage.disputesByStatus")}
         data={Object.entries(r.disputesByStatus ?? {}).map(([key, value]) => ({
           key,
-          label: key,
+          label: t.has(`dispute.status.${key}` as never) ? t(`dispute.status.${key}` as never) : key,
           value,
         }))}
       />
+      </div>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, featured = false }: { label: string; value: string; featured?: boolean }) {
   return (
-    <div className="rounded-2xl border border-border bg-card p-4">
-      <p className="text-xs font-black uppercase tracking-wide text-muted-foreground">{label}</p>
-      <p className="mt-1 text-xl font-black">{value}</p>
+    <div className={`min-w-0 rounded-2xl border p-4 sm:p-5 ${featured ? "border-primary/30 bg-primary/10" : "border-border bg-card"}`}>
+      <p className="text-sm font-medium text-muted-foreground">{label}</p>
+      <p className="mt-2 break-words text-2xl font-bold tracking-tight tabular-nums">{value}</p>
     </div>
   );
 }

@@ -8,7 +8,18 @@ async function unwrap<TData>(request: Promise<{ data: ApiResponse<TData> }>) {
   return unwrapApiData(response.data);
 }
 
+async function unwrapVoid(request: Promise<{ data: ApiResponse<void> }>): Promise<void> {
+  const response = await request;
+  unwrapApiData(response.data, true);
+}
+
 export const api = {
+  postVoid: (url: string, body?: unknown, config?: AxiosRequestConfig) =>
+    unwrapVoid(axiosClient.post<ApiResponse<void>>(url, body, config)),
+
+  deleteVoid: (url: string, config?: AxiosRequestConfig) =>
+    unwrapVoid(axiosClient.delete<ApiResponse<void>>(url, config)),
+
   get: <TData>(url: string, config?: AxiosRequestConfig) =>
     unwrap<TData>(axiosClient.get<ApiResponse<TData>>(url, config)),
 

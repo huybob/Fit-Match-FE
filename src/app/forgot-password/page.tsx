@@ -149,13 +149,13 @@ export default function ForgotPasswordPage() {
         <div className="flex w-full max-w-[1440px] mx-auto items-center justify-between">
           <span className="text-sm text-foreground">FitMatch</span>
           <div className="flex gap-6">
-            <Link href="#" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
+            <Link href="/privacy" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
               {t("site.privacy")}
             </Link>
-            <Link href="#" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
+            <Link href="/terms" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
               {t("site.terms")}
             </Link>
-            <Link href="#" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
+            <Link href="/faq" className="text-xs font-medium text-muted-foreground/70 underline hover:text-muted-foreground">
               {t("site.support")}
             </Link>
           </div>

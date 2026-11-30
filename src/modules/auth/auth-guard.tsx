@@ -15,7 +15,7 @@ export function AuthGuard({ children, roles }: { children: ReactNode; roles?: Us
   useEffect(() => {
     // F-8: kèm returnUrl để login xong quay lại đúng trang định vào.
     if (status === "unauthenticated") {
-      router.replace(`/login?returnUrl=${encodeURIComponent(pathname)}`);
+      router.replace(`/login?returnUrl=${encodeURIComponent(pathname + window.location.search)}`);
     }
     if (forbidden) router.replace(getHomeRouteForRole(user?.role));
   }, [forbidden, pathname, router, status, user?.role]);

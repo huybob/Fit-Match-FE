@@ -9,7 +9,7 @@ import {
   FileText, ClipboardList, LogOut,
   Database,
   ShieldAlert, Star, Banknote, Percent, Flag, BellRing,
-  Landmark,
+  Landmark, CreditCard,
 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { adminService } from "@/services/admin.service";
@@ -41,6 +41,7 @@ const adminLinks = [
   // UC-070/071: báo cáo vấn đề dịch vụ/hành vi (ngoài review)
   { href: "/admin/issue-reports", navKey: "issueReports", icon: Flag, roles: ["ROLE_ADMIN", "ROLE_MODERATOR"] },
   { href: "/admin/withdrawals", navKey: "withdrawals", icon: Banknote, roles: ["ROLE_ADMIN", "ROLE_FINANCE_ADMIN"] },
+  { href: "/admin/ticket-refunds", navKey: "ticketRefunds", icon: CreditCard, roles: ["ROLE_ADMIN", "ROLE_FINANCE_ADMIN"] },
   // UC-053/056: tiền vào tài khoản nền tảng chưa gắn được vào booking
   { href: "/admin/payments", navKey: "reconciliation", icon: Landmark, roles: ["ROLE_ADMIN", "ROLE_FINANCE_ADMIN"] },
   { href: "/admin/commission", navKey: "commission", icon: Percent, roles: ["ROLE_ADMIN", "ROLE_FINANCE_ADMIN"] },

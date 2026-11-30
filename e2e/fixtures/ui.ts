@@ -23,7 +23,6 @@ export async function login(
 
 export async function logout(page: Page): Promise<void> {
   await page.evaluate(() => {
-    window.localStorage.removeItem("fitmatch.auth.tokens");
     document.cookie = "fitmatch.session=; path=/; max-age=0; samesite=lax";
   });
   await page.goto("/login");

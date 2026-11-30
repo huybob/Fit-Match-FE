@@ -30,27 +30,12 @@ export function getHomeRouteForRole(role?: AuthUser["role"]) {
 export function getPostLoginRoute(role: AuthUser["role"], search?: string) {
   const query = search ?? (typeof window === "undefined" ? "" : window.location.search);
   const returnUrl = new URLSearchParams(query).get("returnUrl");
-  const safeReturn = returnUrl && returnUrl.startsWith("/") && !returnUrl.startsWith("//") ? returnUrl : null;
+  const safeReturn = returnUrl && /^\/(?![\/\\])/.test(returnUrl) && !/[\\\u0000-\u001f\u007f]/.test(returnUrl)
+    ? returnUrl
+    : null;
   return safeReturn ?? getHomeRouteForRole(role);
 }
 
-// Role hierarchy: Customer (lowest) < PT / Gym / Moderator / Finance (middle, siblings)
-// < Admin (highest). A higher-ranked role inherits access to pages that a lower-ranked
-// role can open; siblings cannot access each other's pages.
-// D-1/E-7 (audit 2026-07-17): bổ sung MODERATOR + FINANCE_ADMIN — trước đây 2 role này
-// không có trong bảng rank nên bị chặn khỏi mọi trang có guard (undefined > n = false).
-const ROLE_RANK: Record<UserRole, number> = {
-  ROLE_CUSTOMER: 0,
-  ROLE_PT: 1,
-  ROLE_GYM_OPERATOR: 1,
-  ROLE_MODERATOR: 1,
-  ROLE_FINANCE_ADMIN: 1,
-  ROLE_ADMIN: 2,
-};
-
 export function roleSatisfies(userRole: UserRole | undefined, requiredRole: UserRole): boolean {
-  if (!userRole) return false;
-  if (userRole === requiredRole) return true;
-  if (userRole === "ROLE_ADMIN") return true; // admin can access everything
-  return (ROLE_RANK[userRole] ?? -1) > (ROLE_RANK[requiredRole] ?? Number.MAX_SAFE_INTEGER);
+  return userRole === requiredRole;
 }
