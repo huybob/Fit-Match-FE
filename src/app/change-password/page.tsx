@@ -372,7 +372,7 @@ function SecurityContent() {
 
 export default function SecurityPage() {
   return (
-    <AuthGuard roles={["ROLE_CUSTOMER", "ROLE_PT", "ROLE_GYM_OPERATOR"]}>
+    <AuthGuard>
       <SecurityContent />
     </AuthGuard>
   );

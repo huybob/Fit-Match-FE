@@ -33,6 +33,6 @@ export const notificationService = {
       params: { page: 0, size: 20, ...params },
     }),
   unreadCount: () => api.get<{ count: number }>("/notifications/unread-count"),
-  markRead: (id: number) => api.post<void>(`/notifications/${id}/read`),
+  markRead: (id: number) => api.postVoid(`/notifications/${id}/read`),
   markAllRead: () => api.post<{ updated: number }>("/notifications/read-all"),
 };

@@ -64,7 +64,8 @@ export type WalletTxnType =
   | "UNFREEZE"
   | "WITHDRAWAL"
   | "DISPUTE_HOLD"
-  | "REFUND_CREDIT";
+  | "REFUND_CREDIT"
+  | "TICKET_PAYMENT";
 
 export interface WalletTransaction {
   id: number;

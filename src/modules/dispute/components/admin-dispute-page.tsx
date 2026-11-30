@@ -4,6 +4,7 @@ import { formatCurrency } from "@/utils/format.util";
 import { ArrowUpCircle, CheckCircle2, Gavel, Lock, Paperclip, ShieldAlert } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/lib/toast-provider";
+import { openSecureFile } from "@/shared/utils/secure-file.util";
 import type { Dispute, DisputeResolution, DisputeStatus } from "@/services/dispute.service";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
@@ -119,7 +120,10 @@ function ModerationDialog({ dispute, onClose }: { dispute: Dispute; onClose: () 
   const amountInvalid =
     needsAmount(resolution) && (!amount || Number(amount) <= 0 || Number(amount) > maxRefund);
 
-  async function act(action: "review" | "resolve" | "close" | "escalate") {
+  const mustWaitForEvidence = (["ROLE_CUSTOMER", "CUSTOMER"].includes(dispute.openedByRole ?? "") || Boolean(dispute.gymEvidenceRequestedAt))
+    && !dispute.gymEvidenceSubmittedAt;
+
+  async function act(action: "requestGymEvidence" | "review" | "resolve" | "close" | "escalate") {
     if (action === "resolve" && amountInvalid) {
       toast({
         type: "warning",
@@ -177,9 +181,11 @@ function ModerationDialog({ dispute, onClose }: { dispute: Dispute; onClose: () 
                 {e.description}
                 <span className="ml-1 text-xs text-muted-foreground">— {e.submittedBy}</span>
                 {e.fileUrl && (
-                  <a href={e.fileUrl} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-primary hover:underline">
+                  <button type="button" className="ml-2 inline-flex items-center gap-1 text-primary hover:underline"
+                    onClick={() => openSecureFile(e.fileUrl!).catch((error) =>
+                      toast({ type: "error", title: toErrorMessage(error) }))}>
                     <Paperclip className="size-3" />{t("dispute.fileLabel")}
-                  </a>
+                  </button>
                 )}
               </li>
             ))}
@@ -214,7 +220,19 @@ function ModerationDialog({ dispute, onClose }: { dispute: Dispute; onClose: () 
             </div>
           )}
           <Textarea placeholder={t("dispute.decisionNote")} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} />
+          {dispute.gymEvidenceRequestedAt && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {t(dispute.gymEvidenceSubmittedAt ? "dispute.gymEvidenceReceived" : "dispute.waitingForGymEvidence")}
+              {dispute.gymEvidenceRequestNote && <span className="block whitespace-pre-wrap">{dispute.gymEvidenceRequestNote}</span>}
+            </p>
+          )}
           <div className="flex flex-wrap gap-2">
+            {!dispute.gymEvidenceRequestedAt && (
+              <Button variant="outline" disabled={decision.isPending || note.trim().length > 500}
+                onClick={() => act("requestGymEvidence")}>
+                {t("dispute.requestGymEvidence")}
+              </Button>
+            )}
             {/* D-20: khớp guard BE — review nhận cả OPEN lẫn ESCALATED (claim case D-12);
                 escalate chỉ từ OPEN/UNDER_REVIEW (ESCALATED bấm lại sẽ 409). */}
             {(dispute.status === "OPEN" || dispute.status === "ESCALATED") && (
@@ -222,7 +240,7 @@ function ModerationDialog({ dispute, onClose }: { dispute: Dispute; onClose: () 
                 {t("dispute.startReview")}
               </Button>
             )}
-            <Button disabled={decision.isPending} onClick={() => act("resolve")}>
+            <Button disabled={decision.isPending || mustWaitForEvidence} onClick={() => act("resolve")}>
               <CheckCircle2 className="size-4" /> {t("dispute.applyDecision")}
             </Button>
             {dispute.status !== "ESCALATED" && (

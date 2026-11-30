@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { useTranslations } from "next-intl";
 import { z } from "zod";
 import { isVietnamPhone } from "@/shared/utils/phone.util";
+import { vietnamClock } from "@/utils/format.util";
 
 /**
  * Bộ validator dùng chung, thông báo lỗi đã đi qua i18n.
@@ -128,6 +129,7 @@ export function useValidators() {
           .string()
           .min(8, msg.password)
           .max(100, msg.password)
+            .refine((value) => new TextEncoder().encode(value).length <= 72, msg.password)
           .regex(/[A-Za-z]/, msg.password)
           .regex(/\d/, msg.password),
 
@@ -160,7 +162,7 @@ export function useValidators() {
       /** Ngày ISO bắt buộc, không được ở tương lai. */
       pastDate: (field: string) =>
         requiredText(field).refine(
-          (v) => v <= new Date().toISOString().slice(0, 10),
+          (v) => v <= vietnamClock().date,
           t("common.validation.datePast", { field }),
         ),
 

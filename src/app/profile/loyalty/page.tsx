@@ -94,7 +94,7 @@ function LoyaltyContent() {
             <li key={txn.id} className="flex items-center justify-between rounded-2xl border border-border bg-card p-4">
               <div>
                 <p className="flex items-center gap-2 font-bold">
-                  <Gift className="size-4 text-primary" />{t(`member.loyalty.type.${txn.type}`)}
+                  <Gift className="size-4 text-primary" />{t(`member.loyalty.type.${txn.type === "EARN" && txn.points < 0 ? "REVERSAL" : txn.type}`)}
                   {txn.ticketId ? <span className="text-xs text-muted-foreground">· Vé #{txn.ticketId}</span> : null}
                 </p>
                 <p className="text-xs text-muted-foreground">{fmt.dateTimeShort(txn.createdAt)}</p>

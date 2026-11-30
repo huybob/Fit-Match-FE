@@ -42,7 +42,7 @@ export default function BlogRoute() {
                     </div>
                   </article>
                 );
-                return b.link ? <Link key={b.id} href={b.link}>{card}</Link> : <div key={b.id}>{card}</div>;
+                return <Link key={b.id} href={b.link || `/blog/${b.id}`} className="rounded-2xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary">{card}</Link>;
               })}
             </div>
           )}

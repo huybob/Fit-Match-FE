@@ -6,13 +6,13 @@ const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts');
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  outputFileTracingRoot: process.cwd(),
 
   // Phase 5 (audit F-33): cho phép next/image tối ưu ảnh từ Unsplash (hero/demo)
   // và file server BE (avatar/media).
   images: {
     remotePatterns: [
       { protocol: 'https', hostname: 'images.unsplash.com' },
-      { protocol: 'http', hostname: 'localhost' },
     ],
   },
 

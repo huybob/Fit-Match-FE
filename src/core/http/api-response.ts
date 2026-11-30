@@ -7,12 +7,14 @@ type ApiEnvelope<TData> = {
   data?: TData;
 };
 
-export function unwrapApiData<TData>(response: ApiEnvelope<TData>): TData {
-  if (!response.success || response.data === undefined) {
+export function unwrapApiData(response: ApiEnvelope<void>, allowEmpty: true): void;
+export function unwrapApiData<TData>(response: ApiEnvelope<TData>): TData;
+export function unwrapApiData<TData>(response: ApiEnvelope<TData>, allowEmpty = false): TData | undefined {
+  if (!response.success || (!allowEmpty && response.data === undefined)) {
     throw new HttpError(
       response.message ?? "FitMatch API returned an invalid response",
       500,
-      response.code ?? "INVALID_API_RESPONSE",
+      response.success ? "INVALID_API_RESPONSE" : (response.code ?? "INVALID_API_RESPONSE"),
       undefined,
       response,
     );

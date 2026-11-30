@@ -30,8 +30,8 @@ export const authService = {
     return api.post<AuthResponse, GoogleLoginRequest>("/auth/google", { idToken });
   },
 
-  async register(payload: RegisterRequest): Promise<AuthResponse> {
-    return api.post<AuthResponse, RegisterRequest>("/auth/register", payload);
+  async register(payload: RegisterRequest): Promise<void> {
+    await api.postRaw("/auth/register", payload);
   },
 
   async verifyEmail(token: string): Promise<void> {

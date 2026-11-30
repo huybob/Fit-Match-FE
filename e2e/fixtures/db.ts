@@ -52,7 +52,7 @@ export async function exec(sql: string, params: SqlParam[] = []): Promise<number
 }
 
 // ---------------------------------------------------------------------------
-// Can thiệp — chỉ 4 loại được phép
+// Can thiệp — chỉ 3 loại được phép
 // ---------------------------------------------------------------------------
 
 /** Kéo một buổi tập về ngày chỉ định để job nền coi là "đã tới hạn". */
@@ -108,13 +108,13 @@ export async function refundedSumOfTicket(ticketId: number): Promise<number> {
   return Number(row?.total ?? 0);
 }
 
-/** Bất biến chống đặt trùng: không PT nào có hai buổi cùng ngày cùng giờ. */
+/** Bất biến chống đặt trùng: không PT nào có hai buổi 1-1 còn hiệu lực cùng ngày cùng giờ (V97 + V112). */
 export async function duplicateSlotCount(): Promise<number> {
   const rows = await query<{ n: number }>(
     `select count(*) n from (
-       select pt_profile_id, session_date, pt_slot_start
+       select occupying_pt_id, session_date, pt_slot_start
          from training_sessions
-        where pt_profile_id is not null and pt_slot_start is not null
+        where occupying_pt_id is not null and pt_slot_start is not null
         group by 1,2,3 having count(*) > 1) d`,
   );
   return Number(rows[0]?.n ?? 0);

@@ -53,7 +53,7 @@ export function useToast() {
     }
   };
 
-  const dismiss = (id: string) => sonnerToast.dismiss(id);
+  const dismiss = (id: string) => sonnerToast.dismiss(/^\d+$/.test(id) ? Number(id) : id);
 
   return { toast, dismiss };
 }

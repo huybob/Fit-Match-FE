@@ -90,3 +90,10 @@ export function weekdayKey(day: number): `common.weekday.${WeekdayKey}` {
 export function weekdayShortKey(day: number): `common.weekdayShort.${WeekdayKey}` {
   return `common.weekdayShort.${WEEKDAY_KEY[day] ?? "MON"}`;
 }
+
+export const GYM_VERIFICATION_DOCUMENT_TYPES = [
+  { type: "BUSINESS_LICENSE", labelKey: "gym.verification.docLicense" },
+  { type: "SPORTS_OPERATING_CERTIFICATE", labelKey: "gym.verification.docSportsCertificate" },
+  { type: "TAX_CERT", labelKey: "gym.verification.docTax" },
+  { type: "SUPPLEMENT", labelKey: "gym.verification.docExtra" },
+] as const;

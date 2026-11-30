@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { getLocale, getMessages } from "next-intl/server";
 import { NextIntlClientProvider } from "next-intl";
 import { AppProviders } from "@/core/providers/app-providers";
@@ -38,12 +39,14 @@ export default async function RootLayout({
   // Locale đọc từ cookie qua request config của next-intl (URL không có prefix).
   const locale = resolveLocale(await getLocale());
   const messages = await getMessages();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
 
   return (
     <html lang={HTML_LANG[locale]} suppressHydrationWarning>
       <head>
         {/* No-flash: áp theme đã lưu / theo hệ điều hành TRƯỚC khi paint. */}
         <script
+          nonce={nonce}
           dangerouslySetInnerHTML={{
             __html: `(function(){try{var t=localStorage.getItem('fitmatch.theme');if(t!=='light'&&t!=='dark'){t=window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';}document.documentElement.classList.toggle('dark',t==='dark');}catch(e){}})();`,
           }}

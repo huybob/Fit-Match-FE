@@ -83,7 +83,7 @@ export function MyDisputesPage() {
         </div>
       )}
 
-      {selected && <DisputeDetailDialog dispute={selected} onClose={() => setSelected(null)} />}
+      {selected && <DisputeDetailDialog dispute={items.find((item) => item.id === selected.id) ?? selected} onClose={() => setSelected(null)} />}
     </div>
   );
 }
@@ -95,7 +95,7 @@ function DisputeDetailDialog({ dispute, onClose }: { dispute: Dispute; onClose: 
   const addEvidence = useAddEvidence();
   const [description, setDescription] = useState("");
   const [fileUrl, setFileUrl] = useState("");
-  const canAdd = dispute.status !== "CLOSED";
+  const canAdd = dispute.status !== "CLOSED" && dispute.status !== "RESOLVED";
 
   async function submit() {
     if (!description.trim()) {
@@ -131,6 +131,12 @@ function DisputeDetailDialog({ dispute, onClose }: { dispute: Dispute; onClose: 
 
       <div className="mt-4">
         <h4 className="text-sm font-black">{t("dispute.evidence")}</h4>
+        {dispute.gymEvidenceRequestedAt && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t(dispute.gymEvidenceSubmittedAt ? "dispute.gymEvidenceReceived" : "dispute.waitingForGymEvidence")}
+            {dispute.gymEvidenceRequestNote && <span className="block whitespace-pre-wrap">{dispute.gymEvidenceRequestNote}</span>}
+          </p>
+        )}
         {evidence.isLoading ? (
           <p className="mt-2 text-sm text-muted-foreground">{t("common.states.loading")}</p>
         ) : !evidence.data?.length ? (
