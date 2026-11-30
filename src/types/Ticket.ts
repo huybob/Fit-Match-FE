@@ -247,6 +247,7 @@ export interface TrainingSession {
 }
 
 export interface Ticket {
+  singleSlotRequired?: boolean;
   groupClassId?: number;
   id: number;
   customerId: number;
@@ -350,6 +351,7 @@ export interface ScheduleTicketRequest {
 
 /** Một ô của lưới ngày × giờ ở màn chọn PT. */
 export interface PtSlotCell {
+  slotCount?: number;
   ptProfileId: number;
   ptName?: string | null;
   ptAvgRating?: number | null;

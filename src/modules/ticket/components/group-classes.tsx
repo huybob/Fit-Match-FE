@@ -127,6 +127,7 @@ export function GroupSeatBooking({ group, returnUrl, className }: {
           <div className="space-y-4">
             <ClassDetails group={selected} />
             <ClassPricing group={selected} />
+            <p className="text-sm text-muted-foreground">{t("startCheckPolicy")}</p>
             {checkout.isError && <p role="alert" className="text-sm text-destructive">{toErrorMessage(checkout.error)}</p>}
             <Button className="w-full" disabled={checkout.isPending} onClick={() => checkout.mutate(selected.id)}>
               {t("pay")}
@@ -148,6 +149,7 @@ export function GroupClassCalendar({ provider, branchId, from, to, catalog }: Gr
   const [roster, setRoster] = useState<GroupClass | null>(null);
   const [editing, setEditing] = useState<GroupClass | "new" | null>(null);
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [deleting, setDeleting] = useState<GroupClass | null>(null);
   const groups = useQuery({
     queryKey: [...groupClassKey, provider, catalog ? "catalog" : from, to],
     queryFn: () => catalog ? groupClassService.catalog() : groupClassService.calendar(provider, from, to),
@@ -173,6 +175,15 @@ export function GroupClassCalendar({ provider, branchId, from, to, catalog }: Gr
         .map(queryKey => client.invalidateQueries({ queryKey })));
       setConfirmCancel(false);
       setRoster(null);
+    },
+  });
+  const remove = useMutation({
+    mutationFn: groupClassService.remove,
+    onSuccess: async () => {
+      await Promise.all([groupClassKey, ptAvailabilityKeys.all].map(queryKey =>
+        client.invalidateQueries({ queryKey }),
+      ));
+      setDeleting(null);
     },
   });
   const clock = vietnamClock();
@@ -214,6 +225,10 @@ export function GroupClassCalendar({ provider, branchId, from, to, catalog }: Gr
             <div className="flex flex-wrap items-center gap-2">
               {group.state !== "OPEN" && <span className="text-sm text-muted-foreground">{t(group.state === "CLOSED" ? "closed" : "cancelled")}</span>}
               {catalog && group.editable && <Button size="sm" variant="outline" onClick={() => setEditing(group)}>{t("edit")}</Button>}
+              {catalog && group.deletable && <Button size="sm" variant="outline" onClick={() => {
+                remove.reset();
+                setDeleting(group);
+              }}>{t("deleteTicket")}</Button>}
               <Button size="sm" variant="outline" onClick={() => { close.reset(); cancel.reset(); setConfirmCancel(false); setRoster(group); }}>{t("roster")}</Button>
             </div>
           </li>
@@ -222,6 +237,17 @@ export function GroupClassCalendar({ provider, branchId, from, to, catalog }: Gr
       {editing && (
         <GroupClassForm branchId={branchId ?? 0} group={editing === "new" ? undefined : editing}
           onClose={() => setEditing(null)} />
+      )}
+      {deleting && (
+        <Dialog open title={t("deleteTicket")} onClose={() => { if (!remove.isPending) setDeleting(null); }}>
+          <div className="space-y-4">
+            <p>{t("confirmDeleteTicket", { name: deleting.name })}</p>
+            {remove.isError && <p role="alert" className="text-destructive">{toErrorMessage(remove.error)}</p>}
+            <Button variant="destructive" disabled={remove.isPending} onClick={() => remove.mutate(deleting.id)}>
+              {t("deleteTicket")}
+            </Button>
+          </div>
+        </Dialog>
       )}
       {roster && (
         <Dialog open title={t("roster")} onClose={() => { if (!close.isPending && !cancel.isPending) setRoster(null); }}>
@@ -234,7 +260,7 @@ export function GroupClassCalendar({ provider, branchId, from, to, catalog }: Gr
               {(participants.data ?? []).map((participant) => (
                 <li key={participant.id} className="space-y-2 rounded-xl border border-border p-3">
                   <p className="text-sm font-semibold">{participant.customerName}</p>
-                  <SessionAttendance session={participant} provider />
+                  <SessionAttendance session={participant} provider={provider} />
                 </li>
               ))}
             </ul>

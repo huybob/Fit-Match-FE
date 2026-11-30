@@ -154,6 +154,10 @@ export const ticketService = {
     api.delete<TrainingSession>(`/sessions/${sessionId}/pt`),
 
   checkIn: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/check-in`),
+  issueAttendanceQr: (sessionId: number) =>
+    api.post<{ code: string; expiresAt: string }>(`/sessions/${sessionId}/attendance/qr`),
+  confirmAttendanceQr: (sessionId: number, code: string) =>
+    api.post<TrainingSession>(`/gym/sessions/${sessionId}/attendance/confirm-qr`, { code }),
   recordProviderCheckIn: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/attendance/check-in`),
   checkOut: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/attendance/check-out`),
 

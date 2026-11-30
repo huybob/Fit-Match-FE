@@ -104,9 +104,7 @@ export function SessionPtAddon({ session, ticket }: { session: TrainingSession; 
               setExtraBlocks(Number(event.target.value));
             }}>
             <option value={0}>{t("extraChoose")}</option>
-            {[1, 2, 3, 4].map((blocks) => (
-              <option key={blocks} value={blocks}>{t("extraBlockOption", { blocks, minutes: blocks * baseMinutes })}</option>
-            ))}
+            {<option value={1}>{t("extraBlockOption", { blocks: 1, minutes: baseMinutes })}</option>}
           </select>
         </label>
         {extraBlocks > 0 && <div className="flex flex-wrap items-center gap-2">
@@ -127,7 +125,7 @@ export function SessionPtAddon({ session, ticket }: { session: TrainingSession; 
       {!extending && <p className="text-xs text-muted-foreground">{t("policy")}</p>}
     </> : null}
     {canAdd && picking ? <DayComposer branchId={session.gymBranchId ?? ticket.gymBranchId} date={session.sessionDate} dayIndex={session.dayIndex}
-      requiredMinutes={ticket.minutesPerDay} selected={picked} onSelect={value => {
+      requiredMinutes={ticket.minutesPerDay} singleSlotRequired={ticket.singleSlotRequired} selected={picked} onSelect={value => {
         key.current = crypto.randomUUID(); setPicked(value); setPicking(false);
       }} onClear={() => setPicked(null)} onClose={() => setPicking(false)} /> : null}
   </section>;

@@ -21,7 +21,10 @@ async function mockCheckout(page: Page) {
     } else if (pathname.endsWith("/ticket-types")) {
       data = [{ id: 1, name: ticketName, kind: "PACKAGE", dayCount: 30, minutesPerDay: 90,
         price: 15_000_000, ptSurchargePerDay: 1_000_000, priceWithPt: 45_000_000,
+        status: "PUBLISHED", active: true, branches: [{ id: 2, name: "Chi nhánh Trung tâm" }],
         description: "Tập luyện không giới hạn với đầy đủ quyền lợi và hỗ trợ chuyên sâu từ huấn luyện viên." }];
+    } else if (pathname.endsWith("/branches")) {
+      data = [{ id: 2, name: "Chi nhánh Trung tâm" }];
     } else if (pathname.endsWith("/services")) {
       data = services;
     } else if (pathname.endsWith("/tickets/quote")) {
@@ -31,8 +34,19 @@ async function mockCheckout(page: Page) {
         loyaltyPointsUsed: 0, loyaltyPointsAvailable: 100, services };
     } else if (pathname.endsWith("/loyalty")) {
       data = { pointsBalance: 100, pointValue: 1000, vndPerPoint: 10000, history: { content: [] } };
-    } else if (pathname.includes("unread")) {
-      data = { unreadCount: 0 };
+    } else if (pathname === "/api/customer/wallet") {
+      data = { id: 1, heldBalance: 0, pendingBalance: 0, availableBalance: 0, frozenBalance: 0 };
+    } else if (pathname === "/api/notifications/unread-count") {
+      data = { count: 0 };
+    } else if (pathname === "/api/tickets/8") {
+      data = {
+        id: 8, customerId: 1, customerName: "Khách hàng", ticketTypeId: 1,
+        ticketTypeName: ticketName, gymProfileId: 1, gymName: "Gym Trung tâm",
+        gymBranchId: 2, gymBranchName: "Chi nhánh Trung tâm",
+        kind: "PACKAGE", dayCount: 30, minutesPerDay: 90, withPt: true,
+        unitPrice: 15_000_000, ptSurchargePerDay: 1_000_000, totalAmount: 46_500_000,
+        payableAmount: 46_500_000, status: "PENDING_PAYMENT", settlementStatus: "NONE",
+      };
     } else if (/\/tickets\/\d+\/payment$/.test(pathname)) {
       data = { id: 8, status: "PENDING", amount: 46_500_000,
         refCode: "FITMATCH1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", expiresAt: "2099-11-05T12:00:00" };

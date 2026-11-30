@@ -55,11 +55,6 @@ export default function GymPackagesPage() {
   const [description, setDescription] = useState("");
   const [kind, setKind] = useState<TicketKind>("PACKAGE");
   const [dayCount, setDayCount] = useState<number | null>(10);
-  /*
-   * V93: độ dài mỗi buổi (phút). null = không ràng buộc — khách đặt được mọi ca
-   * của gym, độ dài do ca quyết như trước. Có số thì lúc xếp lịch chỉ chọn được
-   * ca dài đúng ngần này, nên gym phải khai ca khớp thì mới bán được.
-   */
   const [minutesPerDay, setMinutesPerDay] = useState<number | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [ptSurcharge, setPtSurcharge] = useState<number | null>(null);
@@ -193,7 +188,7 @@ export default function GymPackagesPage() {
       return t("gym.packages.ptOverLimit", { max: formatCurrency(pricingLimits.maxPtSurchargePerDay) });
     if (kind === "PACKAGE" && (dayCount == null || dayCount < 2 || dayCount > MAX_PACKAGE_DAYS))
       return t("gym.packages.dayCountInvalid", { max: MAX_PACKAGE_DAYS });
-    if (minutesPerDay != null && (minutesPerDay < 15 || minutesPerDay > 480))
+    if (minutesPerDay == null || minutesPerDay < 15 || minutesPerDay > 240)
       return t("gym.packages.minutesInvalid");
     if (branchIds.length === 0) return t("gym.packages.branchRequired");
     return null;
@@ -424,13 +419,10 @@ export default function GymPackagesPage() {
               value={minutesPerDay}
               onValueChange={setMinutesPerDay}
               min={15}
-              max={480}
+              max={240}
               step={15}
               suffix={t("gym.packages.minutesSuffix")}
             />
-            {/* Nói thẳng ràng buộc: bỏ trống thì bán được với mọi ca, điền số thì
-                khách chỉ đặt được ca dài đúng ngần đó — gym khai ca 60 phút mà bán
-                gói 90 phút thì không ai đặt được buổi nào. */}
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
               {t("gym.packages.minutesPerDayHint")}
             </p>

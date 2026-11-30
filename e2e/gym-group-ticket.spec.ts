@@ -10,6 +10,7 @@ for (const width of [390, 1440]) {
     ]);
     let created: Record<string, unknown> | undefined;
     let cancelled = false;
+    let deleted = false;
     const branch = { id: 22, name: "Chi nhánh A", active: true, capacity: 10 };
     await page.route("**/api/**", (route) => {
       const request = route.request();
@@ -20,6 +21,7 @@ for (const width of [390, 1440]) {
       if (path === "/api/gym/verification-status") data = { verificationStatus: "APPROVED" };
       if (path === "/api/gym/branches") data = [branch];
       if (path === "/api/gym/pricing-limits") data = { maxTicketPrice: 70000, maxPtSurchargePerDay: 50000 };
+      if (path === "/api/gym/group-classes/7" && request.method() === "DELETE") deleted = true;
       if (path === "/api/gym/group-classes/7/cancel") { cancelled = true; data = { state: "CANCELLED" }; }
       if (path === "/api/gym/pts") data = { content: [{ id: 11, displayName: "HLV thử", status: "ACTIVE" }] };
       if (path === "/api/gym/ticket-types") {
@@ -33,8 +35,8 @@ for (const width of [390, 1440]) {
         if (request.method() === "POST") created = request.postDataJSON();
         const group = created && { ...created, id: 7, branchName: branch.name, ptName: "HLV thử",
           startTime: "17:00", endTime: "18:00", ticketPrice: created.price, price: Number(created.price) + Number(created.ptPrice),
-          seatsLeft: 8, confirmedParticipants: 0, state: cancelled ? "CANCELLED" : "OPEN", editable: !cancelled };
-        data = request.method() === "POST" ? group : group ? [group] : [];
+          seatsLeft: 8, confirmedParticipants: 0, state: cancelled ? "CANCELLED" : "OPEN", editable: !cancelled, deletable: true };
+        data = request.method() === "POST" ? group : group && !deleted ? [group] : [];
       }
       return route.fulfill({ json: { success: true, data } });
     });
@@ -92,6 +94,10 @@ for (const width of [390, 1440]) {
     await roster.getByRole("button", { name: "Hủy lớp" }).click();
     await expect(page.getByText("Đã hủy", { exact: true })).toBeVisible();
     expect(cancelled).toBe(true);
+    await page.getByRole("button", { name: "Xóa vé nhóm", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Xóa vé nhóm", exact: true }).click();
+    await expect(page.getByText("Yoga nhóm thử", { exact: true })).toHaveCount(0);
+    expect(deleted).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

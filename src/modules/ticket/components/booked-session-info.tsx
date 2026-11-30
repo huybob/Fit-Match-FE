@@ -295,7 +295,7 @@ export function SessionDetailDialog({
               <AttendanceBadge status={session.attendanceStatus} />
               {session.ptProfileId && <AttendanceBadge status={session.ptAttendanceStatus} trainer />}
             </div>}
-            {session.ptProfileId && <SessionAttendance session={session} />}
+            <SessionAttendance session={session} />
 
             <div className="flex flex-wrap gap-2 pt-1">
               <Button asChild size="sm" variant="default" className="min-h-11">
@@ -322,6 +322,11 @@ export function SessionDetailDialog({
             )}
             <RescheduleSection session={session} ticket={ticket} onDone={onClose} />
             {ticket && !session.groupClassId ? <SessionPtAddon session={session} ticket={ticket} /> : null}
+            {session.groupClassId && ticket?.status === "ACTIVE" && session.status === "SCHEDULED" ? (
+              <p className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <GroupClassPolicy />
+              </p>
+            ) : null}
             <CancelSection session={session} ticket={ticket} onDone={onClose} />
             <SessionNoteEditor session={session} />
           </div>
@@ -712,6 +717,11 @@ function RescheduleDateSection({
   );
 }
 
+function GroupClassPolicy() {
+  const t = useTranslations("groupClasses");
+  return t("startCheckPolicy");
+}
+
 /**
  * V94: khách huỷ MỘT ngày tập, hoàn theo mốc báo trước của phòng gym.
  *
@@ -791,7 +801,7 @@ function CancelSection({
         onClick={() => setOpen(true)}
       >
         <CalendarX className="mr-1.5 size-3.5" />
-        {t("cancelSession")}
+        {t(session.groupClassId ? "cancelGroupSeat" : "cancelSession")}
       </Button>
     );
   }
@@ -799,7 +809,9 @@ function CancelSection({
   const data = quote.data;
   return (
     <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
-      <p className="text-xs font-semibold text-destructive">{t("cancelTitle")}</p>
+      <p className="text-xs font-semibold text-destructive">
+        {t(session.groupClassId ? "cancelGroupSeatTitle" : "cancelTitle")}
+      </p>
 
       {quote.isLoading ? (
         <p className="text-xs text-muted-foreground">{t("cancelQuoteLoading")}</p>
@@ -846,7 +858,9 @@ function CancelSection({
           />
           {/* Ngày đã huỷ KHÔNG trả lại cho vé — phải nói trước, vì đây là điều
               khách dễ hiểu ngược nhất và huỷ rồi thì không lùi được. */}
-          <p className="text-xs text-muted-foreground">{t("cancelDayNotReturned")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t(session.groupClassId ? "cancelGroupSeatNote" : "cancelDayNotReturned")}
+          </p>
         </>
       ) : null}
 

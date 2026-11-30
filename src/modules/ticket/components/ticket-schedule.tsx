@@ -164,7 +164,7 @@ export function TicketSchedulePage() {
   // Một truy vấn cho cả chi nhánh: vừa dựng được danh sách PT có khung trong kỳ,
   // vừa lọc tại chỗ khi đổi PT mà không phải gọi lại server. Chế độ xem không
   // cần khung rảnh nên cũng không gọi.
-  const { data: cells, isLoading: cellsLoading } = usePtSlotGrid(
+  const { data: rawCells, isLoading: cellsLoading } = usePtSlotGrid(
     ticket?.gymBranchId ?? 0,
     from,
     to,
@@ -175,6 +175,10 @@ export function TicketSchedulePage() {
     // không thì chip giờ ở ô lịch mời những khung mà server sẽ từ chối.
     ticket?.minutesPerDay ?? undefined,
   );
+
+  const cells = useMemo(() => rawCells?.filter((cell) =>
+    !ticket?.singleSlotRequired || cell.slotCount === 1
+  ), [rawCells, ticket?.singleSlotRequired]);
 
   /*
    * Chi nhánh đã đóng cửa thì hôm nay không còn đặt được nữa (luật ở
@@ -744,6 +748,7 @@ export function TicketSchedulePage() {
           preferredPtId={Number(activePtFilter) || intendedPtId}
           /* Vé quy định thời lượng buổi thì chỉ mời chọn khung đúng độ dài đó. */
           requiredMinutes={bookingTicket.minutesPerDay}
+          singleSlotRequired={bookingTicket.singleSlotRequired}
           selected={dayPts[dayIndexOf.get(openDay) ?? 1] ?? null}
           onSelect={(sel) =>
             setDayPts((prev) => ({ ...prev, [dayIndexOf.get(openDay) ?? 1]: sel }))
