@@ -25,6 +25,7 @@ import { Textarea } from "@/shared/components/ui/textarea";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { useTranslations } from "next-intl";
 import { useFormatters } from "@/i18n/use-formatters";
+import { vietnamClock } from "@/utils/format.util";
 
 // Khớp validation BE (BodyMeasurementRequest): ngày bắt buộc ≤ hôm nay, chỉ số optional trong khoảng hợp lệ.
 // Input number của RHF trả string — giữ string trong form, convert khi submit (tránh lệch type với zod coerce).
@@ -58,7 +59,7 @@ const buildMeasurementSchema = (m: MeasurementMessages) =>
     measuredAt: z
       .string()
       .min(1, m.pickDate)
-      .refine((v) => v <= new Date().toISOString().slice(0, 10), m.dateNotFuture),
+      .refine((v) => v <= vietnamClock().date, m.dateNotFuture),
     weightKg: numberIn(20, 400, m.range.weightKg),
     heightCm: numberIn(80, 250, m.range.heightCm),
     bodyFatPercent: numberIn(1, 70, m.range.bodyFatPercent),
@@ -79,8 +80,8 @@ const buildMeasurementSchema = (m: MeasurementMessages) =>
 
 type MeasurementValues = z.infer<ReturnType<typeof buildMeasurementSchema>>;
 
-const emptyValues: MeasurementValues = {
-  measuredAt: new Date().toISOString().slice(0, 10),
+const emptyValues = (): MeasurementValues => ({
+  measuredAt: vietnamClock().date,
   weightKg: "",
   heightCm: "",
   bodyFatPercent: "",
@@ -88,7 +89,7 @@ const emptyValues: MeasurementValues = {
   waistCm: "",
   hipCm: "",
   note: "",
-};
+});
 
 function toPayload(v: MeasurementValues): BodyMeasurementInput {
   const num = (x: string) => (x === "" ? undefined : Number(x));
@@ -152,7 +153,7 @@ function MeasurementsContent() {
   const form = useForm<MeasurementValues>({
     resolver: zodResolver(schema),
     mode: "onTouched",
-    defaultValues: emptyValues,
+    defaultValues: emptyValues(),
   });
 
   const saveMut = useMutation({
@@ -180,14 +181,14 @@ function MeasurementsContent() {
 
   function openCreate() {
     setEditing(null);
-    form.reset(emptyValues);
+    form.reset(emptyValues());
     setFormOpen(true);
   }
   function openEdit(m: BodyMeasurement) {
     setEditing(m);
     const s = (x?: number) => (x == null ? "" : String(x));
     form.reset({
-      measuredAt: m.measuredAt ?? emptyValues.measuredAt,
+      measuredAt: m.measuredAt ?? vietnamClock().date,
       weightKg: s(m.weightKg),
       heightCm: s(m.heightCm),
       bodyFatPercent: s(m.bodyFatPercent),

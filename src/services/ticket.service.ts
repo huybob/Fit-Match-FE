@@ -9,6 +9,7 @@ import type {
   PtSlotCell,
   SessionCancellationQuote,
   SessionPtCancellation,
+  PtCancellationPage,
   ScheduleTicketRequest,
   Ticket,
   TicketExpiryConfig,
@@ -47,6 +48,14 @@ export type TicketListParams = Partial<PaginationParams> & {
  * - Admin:     /admin/tickets, /admin/ticket-refunds, /admin/config/ticket-expiry
  */
 export const ticketService = {
+  recordAttendance: (id: number, status: "PRESENT" | "ABSENT", reason: string) =>
+    api.put<TrainingSession>(`/gym/sessions/${id}/attendance`, { status, reason }),
+
+  reassignGymPt: (id: number, ptId: number, slotStart: string) =>
+    api.put<TrainingSession>(`/gym/sessions/${id}/pt`, { ptId, slotStart }),
+
+  saveSessionNote: (id: number, note: string) =>
+    api.put<TrainingSession>(`/sessions/${id}/note`, { note }),
   // ---------------- Catalog (Gym) ----------------
   getPricingLimits: () => api.get<{
     maxTicketPrice: number;
@@ -61,7 +70,7 @@ export const ticketService = {
   updateTicketType: (id: number, body: TicketTypeRequest) =>
     api.put<TicketType, TicketTypeRequest>(`/gym/ticket-types/${id}`, body),
 
-  deactivateTicketType: (id: number) => api.delete<void>(`/gym/ticket-types/${id}`),
+  deactivateTicketType: (id: number) => api.deleteVoid(`/gym/ticket-types/${id}`),
 
   setTicketTypeStatus: (id: number, status: TicketType["status"]) =>
     api.patch<TicketType, { status: TicketType["status"] }>(
@@ -78,7 +87,7 @@ export const ticketService = {
   updateService: (id: number, body: GymServiceRequest) =>
     api.put<GymServiceItem, GymServiceRequest>(`/gym/services/${id}`, body),
 
-  deactivateService: (id: number) => api.delete<void>(`/gym/services/${id}`),
+  deactivateService: (id: number) => api.deleteVoid(`/gym/services/${id}`),
 
   setServiceStatus: (id: number, status: GymServiceItem["status"]) =>
     api.patch<GymServiceItem, { status: GymServiceItem["status"] }>(
@@ -95,14 +104,10 @@ export const ticketService = {
     api.get<GymServiceItem[]>(`/marketplace/branches/${branchId}/services`),
 
   /**
-   * Duyệt vé toàn sàn — trang "Gói tập" (kind=PACKAGE) dùng cái này.
-   *
-   * Lọc và phân trang chạy ở BE trên TOÀN tập. Bản cũ của trang này phải tìm 100
-   * gym rồi gọi catalog từng gym (fan-out 100 request) nên chỉ quét được một
-   * phần sàn và phải hiện cảnh báo "mới quét N gym" — nay không còn.
+   * Duyệt vé và lớp nhóm trên toàn sàn, với chung bộ lọc và phân trang.
    */
   searchTicketTypes: (params: MarketplaceTicketTypeParams = {}) =>
-    api.get<MarketplaceTicketTypePage>("/marketplace/ticket-types", {
+    api.get<MarketplaceTicketTypePage>("/marketplace/catalog", {
       params: { page: 0, size: 12, ...params },
     }),
 
@@ -131,8 +136,13 @@ export const ticketService = {
   mySessions: (from: string, to: string) =>
     api.get<TrainingSession[]>("/sessions/my", { params: { from, to } }),
 
-  updateSessionDate: (sessionId: number, date: string) =>
-    api.put<TrainingSession, { date: string }>(`/sessions/${sessionId}/date`, { date }),
+  updateSessionDate: (sessionId: number, date: string, slotStart?: string, ptId?: number, branchId?: number) =>
+    api.put<TrainingSession, { date: string; slotStart?: string; ptId?: number; branchId?: number }>(
+      `/sessions/${sessionId}/date`, { date, slotStart, ptId, branchId },
+    ),
+
+  rescheduleSlots: (sessionId: number, date: string, branchId?: number) =>
+    api.get<PtSlotCell[]>(`/sessions/${sessionId}/reschedule-slots`, { params: { date, branchId, includeAlternatives: true } }),
 
   setSessionPt: (sessionId: number, ptId: number, slotStart: string) =>
     api.put<TrainingSession, { ptId: number; slotStart: string }>(
@@ -144,6 +154,12 @@ export const ticketService = {
     api.delete<TrainingSession>(`/sessions/${sessionId}/pt`),
 
   checkIn: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/check-in`),
+  issueAttendanceQr: (sessionId: number) =>
+    api.post<{ code: string; expiresAt: string }>(`/sessions/${sessionId}/attendance/qr`),
+  confirmAttendanceQr: (sessionId: number, code: string) =>
+    api.post<TrainingSession>(`/gym/sessions/${sessionId}/attendance/confirm-qr`, { code }),
+  recordProviderCheckIn: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/attendance/check-in`),
+  checkOut: (sessionId: number) => api.post<TrainingSession>(`/sessions/${sessionId}/attendance/check-out`),
 
   /** V94: hỏi trước — huỷ buổi này bây giờ thì hoàn bao nhiêu. */
   cancelSessionQuote: (sessionId: number) =>
@@ -211,10 +227,10 @@ export const ticketService = {
     params: Partial<PaginationParams> & { branchId?: number; from?: string; to?: string } = {},
   ) => api.get<TicketPage>("/gym/tickets", { params: { ...defaultPage, ...params } }),
 
-  confirmPtSession: (sessionId: number, evidenceUrl: string) =>
-    api.post<TrainingSession, { evidenceUrl: string }>(
+  confirmPtSession: (sessionId: number, evidenceUrl: string, status: "PRESENT" | "ABSENT") =>
+    api.post<TrainingSession, { evidenceUrl?: string; status: "PRESENT" | "ABSENT" }>(
       `/gym/sessions/${sessionId}/confirm-pt`,
-      { evidenceUrl },
+      { evidenceUrl: status === "PRESENT" ? evidenceUrl : undefined, status },
     ),
 
   // ---------------- PT ----------------
@@ -222,6 +238,25 @@ export const ticketService = {
   // PT đọc ca ở shiftService.myShifts và xin nghỉ ở shiftService.submitLeave.
   ptSessions: (from: string, to: string) =>
     api.get<TrainingSession[]>("/pt/sessions", { params: { from, to } }),
+
+  acknowledgePtSession: (id: number) => api.post<TrainingSession>(`/pt/sessions/${id}/acknowledge`),
+  acknowledgeGymSession: (id: number) => api.post<TrainingSession>(`/gym/sessions/${id}/acknowledge`),
+  cancelGymSession: (id: number, reason: string) =>
+    api.post<TrainingSession>(`/gym/sessions/${id}/cancel`, { reason }),
+  rebookGymCancellation: (id: number, request: { date: string; ptId?: number; slotStart?: string }) =>
+    api.put<TrainingSession>(`/sessions/${id}/gym-rebooking`, request),
+  cancelPtSession: (id: number, request: { reason: string; proposedDate?: string; proposedSlotStart?: string }) =>
+    api.post<SessionPtCancellation, typeof request>(`/pt/sessions/${id}/cancel`, request),
+  rebookPtSession: (id: number, request: { date: string; ptId: number; slotStart: string }) =>
+    api.put<TrainingSession, typeof request>(`/sessions/${id}/pt-rebooking`, request),
+  requestPtExtension: (id: number, reason: string) =>
+    api.post<SessionPtCancellation, { reason: string }>(`/sessions/${id}/pt-cancellation/extension`, { reason }),
+  gymPtCancellations: (page: number) =>
+    api.get<PtCancellationPage>("/gym/pt-cancellations", { params: { page, size: 10 } }),
+  ptExtensions: (page: number) =>
+    api.get<PtCancellationPage>("/admin/ticket-refunds/pt-extensions", { params: { page, size: 10 } }),
+  decidePtExtension: (id: number, request: { approved: boolean; days: number; note: string }) =>
+    api.post<SessionPtCancellation, typeof request>(`/admin/ticket-refunds/pt-extensions/${id}/decision`, request),
 
   // ---------------- Buổi tập mất PT (BE §4.1) ----------------
   myPtCancellations: () =>

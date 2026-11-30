@@ -257,7 +257,7 @@ export function ShiftRoster({ branchId }: ShiftRosterProps) {
         )}
       </div>
 
-      <AssignShiftDialog branchId={branchId} open={assignOpen} onOpenChange={setAssignOpen} />
+      <AssignShiftDialog key={branchId} branchId={branchId} open={assignOpen} onOpenChange={setAssignOpen} />
     </section>
   );
 }
@@ -299,7 +299,7 @@ function RosterCell({
         <span className="font-semibold tabular-nums">
           {cell.startTime.slice(0, 5)}–{cell.endTime.slice(0, 5)}
         </span>
-        <button
+        {cell.bookedSessions === 0 && <button
           type="button"
           title={removeLabel}
           aria-label={removeLabel}
@@ -312,7 +312,7 @@ function RosterCell({
           )}
         >
           <X className="size-3" />
-        </button>
+        </button>}
       </div>
 
       <p className="truncate text-[11px] text-muted-foreground">{cell.shiftName}</p>

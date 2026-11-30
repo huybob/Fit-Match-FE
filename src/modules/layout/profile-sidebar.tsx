@@ -12,6 +12,7 @@ import {
   Star,
 } from "lucide-react";
 import { useAuthStore } from "@/modules/auth/auth.store";
+import { getHomeRouteForRole } from "@/modules/auth/auth-routing";
 import { Button } from "@/shared/components/ui/button";
 import { useTranslations } from "next-intl";
 
@@ -35,7 +36,11 @@ export function ProfileSidebar() {
   const t = useTranslations();
   const pathname = usePathname();
   const router = useRouter();
-  const { logout } = useAuthStore();
+  const { logout, user } = useAuthStore();
+  const isCustomer = user?.role === "ROLE_CUSTOMER";
+  const visibleLinks = isCustomer ? links : links.filter(({ navKey }) => (
+    navKey === "dashboard" || navKey === "bankAccounts" || navKey === "profile" || navKey === "security"
+  ));
 
   async function handleLogout() {
     await logout();
@@ -52,12 +57,13 @@ export function ProfileSidebar() {
       </div>
 
       <nav className="flex-1 flex flex-col gap-1">
-        {links.map(({ href, navKey, icon: Icon }) => {
-          const active = pathname === href;
+        {visibleLinks.map(({ href, navKey, icon: Icon }) => {
+          const destination = navKey === "dashboard" ? getHomeRouteForRole(user?.role) : href;
+          const active = pathname === destination;
           return (
             <Link
               key={href}
-              href={href}
+              href={destination}
               className={`flex items-center gap-3 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
                 active ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-card/60"
               }`}
@@ -69,14 +75,14 @@ export function ProfileSidebar() {
         })}
       </nav>
 
-      <div className="mt-4 pb-4">
+      {isCustomer && <div className="mt-4 pb-4">
         {/* /booking đã bị gỡ — mua vé bắt đầu từ trang phòng gym. */}
         <Link href="/gyms">
           <Button className="w-full bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium rounded-lg h-9">
             {t("member.sidebar.newBooking")}
           </Button>
         </Link>
-      </div>
+      </div>}
 
       <div className="border-t border-border pt-4 flex flex-col gap-1">
         {/* Sửa link chết /settings (route không tồn tại) → trang thông báo thật */}

@@ -7,6 +7,7 @@ import type {
   ReviewPage,
   ReviewReportPage,
   ReviewRequest,
+  ReviewStatus,
 } from "@/types/Review";
 
 export type {
@@ -71,6 +72,8 @@ export const reviewService = {
     list("/gym/reviews", params),
 
   // ---- Moderator/Admin (UC-071) ----
+  getForModeration: (page: number, status?: ReviewStatus) =>
+    list("/admin/reviews", { page, status }),
   getReports: (status?: ReportStatus, params?: { page?: number; size?: number }) =>
     api.get<ReviewReportPage>("/admin/reviews/reports", {
       params: { page: 0, size: 20, status, ...params },

@@ -3,6 +3,8 @@
 import { ImageOff } from "lucide-react";
 import { useEffect, useState } from "react";
 import { cn } from "@/shared/utils/cn.util";
+import { axiosClient } from "@/core/http/axios-client";
+import { env } from "@/core/config/env";
 
 /**
  * Ảnh có phương án dự phòng. Signed URL của bucket private có hạn dùng, ảnh cũ
@@ -29,10 +31,31 @@ export function SmartImage({
   loading?: "lazy" | "eager";
 }) {
   const [failed, setFailed] = useState(false);
+  const [privateSrc, setPrivateSrc] = useState<string | null>(null);
+  const isPrivate = Boolean(src && /\/api\/media\/raw\/check-ins\//.test(src));
+
+  useEffect(() => {
+    if (!src || !isPrivate) return;
+    let active = true;
+    let objectUrl: string | null = null;
+    setPrivateSrc(null);
+    const apiOrigin = new URL(env.apiBaseUrl, window.location.origin).origin;
+    const target = new URL(src, apiOrigin);
+    if (target.origin !== apiOrigin || !target.pathname.startsWith("/api/media/raw/check-ins/")) {
+      setFailed(true);
+      return;
+    }
+    axiosClient.get<Blob>(target.href, { responseType: "blob" }).then((response) => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(response.data);
+      setPrivateSrc(objectUrl);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [src, isPrivate]);
 
   useEffect(() => setFailed(false), [src]);
 
-  if (!src || failed) {
+  if (!src || failed || isPrivate && !privateSrc) {
     return (
       <div
         role="img"
@@ -54,7 +77,7 @@ export function SmartImage({
   return (
     /* eslint-disable-next-line @next/next/no-img-element */
     <img
-      src={src}
+      src={isPrivate ? privateSrc! : src}
       alt={alt}
       loading={loading}
       className={className}

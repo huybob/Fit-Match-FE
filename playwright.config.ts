@@ -1,15 +1,12 @@
 import { defineConfig } from "@playwright/test";
 
 /**
- * E2E cho luồng mua vé + đặt lịch trên mô hình "Gym xếp ca — PT xin nghỉ".
+ * Cấu hình Playwright E2E.
  *
- * Chạy tuần tự một worker: các spec dùng CHUNG một môi trường có trạng thái
- * (gym đã duyệt, ca đã khai, vé đã mua) và cố ý phụ thuộc nhau theo thứ tự chữ
- * cái — song song hoá sẽ làm chúng giẫm lên nhau. Riêng ca đua (nhóm E) tự bắn
- * request song song bên trong spec.
- *
- * BE và FE phải được khởi động trước (xem e2e/README.md); config KHÔNG tự bật
- * server vì backend cần schema sạch + biến môi trường riêng cho từng lượt chạy.
+ * - Project mặc định `chromium`: chạy các spec dùng API giả (độc lập, không cần
+ *   backend 8090 hay DB). Bỏ qua `a0-setup.spec.ts`.
+ * - Project `live-setup`: chạy `a0-setup.spec.ts` khi cần dựng dữ liệu nền lên
+ *   backend test thật (`npx playwright test --project=live-setup`).
  */
 export default defineConfig({
   testDir: "./e2e",
@@ -27,5 +24,16 @@ export default defineConfig({
     trace: "retain-on-failure",
     locale: "vi-VN",
   },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  projects: [
+    {
+      name: "chromium",
+      testIgnore: ["**/a0-setup.spec.ts"],
+      use: { browserName: "chromium" },
+    },
+    {
+      name: "live-setup",
+      testMatch: ["**/a0-setup.spec.ts"],
+      use: { browserName: "chromium" },
+    },
+  ],
 });

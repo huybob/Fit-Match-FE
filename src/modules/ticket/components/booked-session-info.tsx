@@ -3,20 +3,26 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useTranslations } from "next-intl";
-import { Building2, CalendarDays, CalendarClock, CalendarX, CheckCircle2, Clock, Star, Ticket as TicketIcon, UserRound } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ticketService } from "@/services/ticket.service";
+import { Building2, CalendarDays, CalendarClock, CalendarX, Clock, ShieldAlert, Star, Ticket as TicketIcon, UserRound } from "lucide-react";
 import { useFormatters } from "@/i18n/use-formatters";
 import { useToast } from "@/lib/toast-provider";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/components/ui/select";
 import { DatePicker } from "@/shared/components/ui/date-picker";
 import { Dialog } from "@/shared/components/ui/dialog";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { Popover, PopoverAnchor, PopoverContent } from "@/shared/components/ui/popover";
 import { toErrorMessage } from "@/shared/utils/error.util";
-import { addDays, fromIsoDate, todayIso } from "../calendar-date.util";
-import { ReviewCreateDialog } from "@/modules/review/components/review-create-dialog";
+import { addDays, daysUntil, fromIsoDate, todayIso } from "../calendar-date.util";
+import { ReviewCreateDialog, type ReviewTarget } from "@/modules/review/components/review-create-dialog";
 import { useMyReviewedTargets } from "@/modules/review/hooks/use-review";
+import { canReviewTrainer } from "@/modules/review/review-eligibility";
+import { useMyDisputes } from "@/modules/dispute/hooks/use-dispute";
 import {
+  useBookingBranches,
   useBranchBookingWindow,
   useCancelSession,
   useCancelSessionQuote,
@@ -25,6 +31,12 @@ import {
 } from "../hooks/use-ticket";
 import { DayComposer } from "./day-composer";
 import { SessionPtAddon } from "./session-pt-addon";
+import { AttendanceBadge, SessionNoteEditor } from "./session-records";
+import { GymRebooking } from "./gym-rebooking";
+import { DISPUTABLE_STATUSES, OPEN_DISPUTE_STATUSES, OpenDisputeDialog } from "./my-tickets";
+import { RescheduleGroupClass } from "./group-classes";
+import { SessionAttendance } from "./session-attendance";
+import { sessionKeys } from "../query-keys";
 import type { PtGridSelection } from "./pt-availability-grid";
 import { formatCurrency } from "@/utils/format.util";
 import type { Ticket, TrainingSession } from "@/types/Ticket";
@@ -58,11 +70,15 @@ export function SessionHoverCard({
   date,
   entries,
   onDetail,
+  onReview,
+  reviewed,
   children,
 }: {
   date: string;
   entries: BookedSession[];
   onDetail: () => void;
+  onReview: (target: ReviewTarget) => void;
+  reviewed: ReturnType<typeof useMyReviewedTargets>;
   children: ReactNode;
 }) {
   const t = useTranslations("ticket.schedule");
@@ -93,6 +109,12 @@ export function SessionHoverCard({
   const preview = entries.slice(0, HOVER_PREVIEW_LIMIT);
   const hidden = entries.length - preview.length;
 
+  function startReview(target: ReviewTarget) {
+    cancelClose();
+    setOpen(false);
+    onReview(target);
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverAnchor asChild>
@@ -111,6 +133,7 @@ export function SessionHoverCard({
         // Popover mở bằng hover thì KHÔNG được cướp focus: con trỏ vẫn đang ở
         // lịch, kéo focus sang đây làm mất chỗ bấm và cuộn trang nhảy.
         onOpenAutoFocus={(event) => event.preventDefault()}
+        onClick={(event) => event.stopPropagation()}
         onMouseEnter={openNow}
         onMouseLeave={closeSoon}
       >
@@ -152,7 +175,7 @@ export function SessionHoverCard({
               ) : (
                 <>
                   <UserRound className="size-3 shrink-0" />
-                  {t("selfTraining")}
+                  {t(ticket?.withPt ? "noPtYet" : "selfTraining")}
                 </>
               )}
             </p>
@@ -161,10 +184,26 @@ export function SessionHoverCard({
               <p className="flex items-start gap-1.5 text-xs text-muted-foreground">
                 <Building2 className="mt-0.5 size-3 shrink-0" />
                 <span className="min-w-0">
-                  {ticket.gymName} · {ticket.gymBranchName}
+                  {ticket.gymName} · {session.gymBranchName ?? ticket.gymBranchName}
                 </span>
               </p>
             ) : null}
+            <div className="flex flex-wrap gap-2 empty:hidden">
+              {reviewed.ready && ticket?.status === "USED_UP" && !reviewed.ticketIds.has(ticket.id) && (
+                <Button type="button" size="sm" variant="accent" className="min-h-11"
+                  onClick={() => startReview({ kind: "gym", ticketId: ticket.id, name: ticket.gymName })}>
+                  <Star className="size-4" />{t("reviewGym")}
+                </Button>
+              )}
+              {reviewed.ready && canReviewTrainer(session) && !reviewed.sessionIds.has(session.id) && (
+                <Button type="button" size="sm" variant="secondary" className="min-h-11"
+                  onClick={() => startReview({
+                    kind: "pt", sessionId: session.id, name: session.ptName ?? "", date: fmt.date(fromIsoDate(date)),
+                  })}>
+                  <Star className="size-4" />{t("reviewPt")}
+                </Button>
+              )}
+            </div>
           </div>
         ))}
 
@@ -175,7 +214,7 @@ export function SessionHoverCard({
         <Button
           type="button"
           size="sm"
-          className="w-full"
+          className="min-h-11 w-full"
           onClick={() => {
             setOpen(false);
             onDetail();
@@ -202,6 +241,7 @@ export function SessionDetailDialog({
   const tStatus = useTranslations("common.sessionStatus");
   const fmt = useFormatters();
   const reviewed = useMyReviewedTargets();
+  const { data: disputes, isSuccess: disputesLoaded } = useMyDisputes();
 
   return (
     <Dialog open title={fmt.date(fromIsoDate(date))} onClose={onClose}>
@@ -231,7 +271,7 @@ export function SessionDetailDialog({
               <Row
                 icon={<Building2 className="size-3.5" />}
                 label={t("gymLabel")}
-                value={ticket ? `${ticket.gymName} · ${ticket.gymBranchName}` : "—"}
+                value={ticket ? `${ticket.gymName} · ${session.gymBranchName ?? ticket.gymBranchName}` : "—"}
               />
               <Row
                 icon={<Clock className="size-3.5" />}
@@ -241,41 +281,54 @@ export function SessionDetailDialog({
                     ? `${session.ptSlotStart.slice(0, 5)}${
                         session.ptSlotEnd ? `–${session.ptSlotEnd.slice(0, 5)}` : ""
                       }`
-                    : t("noSlot")
+                    : t(ticket?.withPt ? "noPtSlotYet" : "noSlot")
                 }
               />
               <Row
                 icon={<UserRound className="size-3.5" />}
                 label={t("ptLabel")}
-                value={session.ptName ?? t("selfTraining")}
+                value={session.ptName ?? t(ticket?.withPt ? "noPtYet" : "selfTraining")}
               />
-              {session.checkedInAt ? (
-                <Row
-                  icon={<CheckCircle2 className="size-3.5 text-success" />}
-                  label={t("checkedInAt")}
-                  value={fmt.dateTime(session.checkedInAt)}
-                />
-              ) : null}
             </dl>
 
+            {session.status !== "CANCELLED_BY_GYM" && <div className="flex flex-wrap gap-2">
+              <AttendanceBadge status={session.attendanceStatus} />
+              {session.ptProfileId && <AttendanceBadge status={session.ptAttendanceStatus} trainer />}
+            </div>}
+            <SessionAttendance session={session} />
+
             <div className="flex flex-wrap gap-2 pt-1">
-              <Button asChild size="sm" variant="outline">
+              <Button asChild size="sm" variant="default" className="min-h-11">
                 <Link href="/profile/tickets">{t("openTicket")}</Link>
               </Button>
               {ticket?.gymProfileId ? (
-                <Button asChild size="sm" variant="outline">
+                <Button asChild size="sm" variant="outline" className="min-h-11">
                   <Link href={`/gyms/${ticket.gymProfileId}`}>{t("openGym")}</Link>
                 </Button>
               ) : null}
               <PtReviewAction
                 session={session}
-                reviewed={reviewed.sessionIds.has(session.id)}
+                reviewed={reviewed.ready ? reviewed.sessionIds.has(session.id) : undefined}
               />
+              {ticket && <TicketDetailActions ticket={ticket} sessionId={session.status === "DONE" ? session.id : undefined}
+                reviewed={reviewed.ready ? reviewed.ticketIds.has(ticket.id) : undefined}
+                disputesLoaded={disputesLoaded}
+                openDispute={Boolean(disputes?.content?.some((item) =>
+                  item.ticketId === ticket.id && OPEN_DISPUTE_STATUSES.includes(item.status)))} />}
             </div>
 
+            {session.status === "CANCELLED_BY_GYM" && ticket && (
+              <GymRebooking session={session} ticket={ticket} onDone={onClose} />
+            )}
             <RescheduleSection session={session} ticket={ticket} onDone={onClose} />
-            {ticket ? <SessionPtAddon session={session} ticket={ticket} /> : null}
+            {ticket && !session.groupClassId ? <SessionPtAddon session={session} ticket={ticket} /> : null}
+            {session.groupClassId && ticket?.status === "ACTIVE" && session.status === "SCHEDULED" ? (
+              <p className="rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                <GroupClassPolicy />
+              </p>
+            ) : null}
             <CancelSection session={session} ticket={ticket} onDone={onClose} />
+            <SessionNoteEditor session={session} />
           </div>
         ))}
       </div>
@@ -291,22 +344,48 @@ export function SessionDetailDialog({
  * hình nào gọi, nên đánh giá PT tồn tại trên giấy. Nút nằm ngay trong chi tiết
  * buổi vì đó là chỗ khách nhìn thấy đúng buổi mình vừa tập và tên HLV của nó.
  */
+function TicketDetailActions({ ticket, sessionId, reviewed, disputesLoaded, openDispute }: {
+  ticket: Ticket; sessionId?: number; reviewed?: boolean; disputesLoaded: boolean; openDispute: boolean;
+}) {
+  const t = useTranslations("ticket.myTickets");
+  const tSchedule = useTranslations("ticket.schedule");
+  const tDispute = useTranslations("ticket.myTickets.dispute");
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [disputeOpen, setDisputeOpen] = useState(false);
+  const canDispute = disputesLoaded && DISPUTABLE_STATUSES.includes(ticket.status)
+    && (!ticket.disputeDeadline || daysUntil(ticket.disputeDeadline) >= 0);
+
+  return <>
+    {ticket.status === "USED_UP" && reviewed !== undefined && (reviewed
+      ? <Button asChild size="sm" variant="ghost" className="min-h-11"><Link href="/profile/reviews">{t("reviewed")}</Link></Button>
+      : <Button size="sm" variant="accent" className="min-h-11" onClick={() => setReviewOpen(true)}><Star className="size-4" />{tSchedule("reviewGym")}</Button>)}
+    {openDispute
+      ? <Button asChild size="sm" variant="outline" className="min-h-11 border-destructive/40 text-destructive"><Link href="/profile/disputes">{tDispute("view")}</Link></Button>
+      : canDispute && <Button size="sm" variant="outline" className="min-h-11 border-destructive/40 text-destructive" onClick={() => setDisputeOpen(true)}>
+        <ShieldAlert className="size-4" />{tDispute("open")}
+      </Button>}
+    {reviewOpen && <ReviewCreateDialog target={{ kind: "gym", ticketId: ticket.id, name: ticket.gymName }}
+      onClose={() => setReviewOpen(false)} />}
+    {disputeOpen && <OpenDisputeDialog ticket={ticket} sessionId={sessionId} onClose={() => setDisputeOpen(false)} />}
+  </>;
+}
+
 function PtReviewAction({
   session,
   reviewed,
 }: {
   session: TrainingSession;
-  reviewed: boolean;
+  reviewed?: boolean;
 }) {
   const t = useTranslations("ticket.schedule");
   const fmt = useFormatters();
   const [open, setOpen] = useState(false);
 
-  if (session.status !== "DONE" || session.ptProfileId == null) return null;
+  if (reviewed === undefined || !canReviewTrainer(session)) return null;
 
   if (reviewed) {
     return (
-      <Button asChild size="sm" variant="ghost">
+      <Button asChild size="sm" variant="ghost" className="min-h-11">
         <Link href="/profile/reviews">
           <Star className="mr-1.5 size-3.5 fill-current text-warning" />
           {t("ptReviewed")}
@@ -317,7 +396,7 @@ function PtReviewAction({
 
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+      <Button size="sm" variant="secondary" className="min-h-11" onClick={() => setOpen(true)}>
         <Star className="mr-1.5 size-3.5" />
         {t("reviewPt")}
       </Button>
@@ -349,7 +428,7 @@ function PtReviewAction({
  * </ul>
  *
  * <p>Điều kiện chung (luật ở SessionSchedulingValidator): vé còn dùng được, buổi
- * chưa diễn ra, và chưa qua mốc 00:00 của ngày tập.
+ * chưa diễn ra. Buổi chưa có PT được chọn lần đầu trước ngày tập.
  */
 function RescheduleSection({
   session,
@@ -360,26 +439,32 @@ function RescheduleSection({
   ticket?: Ticket;
   onDone: () => void;
 }) {
-  const editable =
-    ticket?.status === "ACTIVE"
-    && session.status === "SCHEDULED"
-    && session.sessionDate > todayIso();
-  if (!editable) return null;
+  const t = useTranslations("ticket.schedule");
+  if (ticket?.status !== "ACTIVE" || session.status !== "SCHEDULED") return null;
+  const originalStart = Date.parse(`${session.sessionDate}T${session.ptSlotStart ?? "00:00:00"}+07:00`);
+  const now = Date.now();
+  const canReschedule = now <= originalStart - 12 * 60 * 60 * 1000;
+  if (ticket.withPt && !session.ptProfileId && !session.groupClassId) {
+    if (session.sessionDate <= todayIso()) {
+      return <p className="text-xs text-muted-foreground">{t("choosePtDeadline")}</p>;
+    }
+    return (
+      <>
+        <ChooseBookedSessionPt session={session} ticket={ticket} onDone={onDone} />
+        {canReschedule && <RescheduleDateSection session={session} ticket={ticket} onDone={onDone} />}
+      </>
+    );
+  }
+  if (!canReschedule) {
+    return now < originalStart ? <p className="text-xs text-muted-foreground">{t("rescheduleNotice")}</p> : null;
+  }
+  if (session.groupClassId) return <RescheduleGroupClass session={session} onDone={onDone} />;
 
-  return ticket.kind === "DAY"
-    ? <RescheduleDateSection session={session} ticket={ticket} onDone={onDone} />
-    : <RescheduleSlotSection session={session} ticket={ticket} onDone={onDone} />;
+  return <RescheduleDateSection session={session} ticket={ticket} onDone={onDone} />;
 }
 
-/**
- * Vé nhiều ngày: đổi khung giờ trong ĐÚNG ngày của buổi.
- *
- * <p>Dùng lại {@link DayComposer} — cùng lưới chọn PT với lúc đặt, nên khách
- * không phải học một giao diện thứ hai cho cùng một việc. Chọn xong KHÔNG gửi
- * ngay mà quay về đây xác nhận: đây là thao tác sửa một buổi đã đặt, không phải
- * đang dựng lịch mới, nên một cú bấm nhầm trong lưới không được phép là quyết định.
- */
-function RescheduleSlotSection({
+/** Chọn và xác nhận PT cho ngày đã đặt trên vé có PT. */
+function ChooseBookedSessionPt({
   session,
   ticket,
   onDone,
@@ -394,9 +479,6 @@ function RescheduleSlotSection({
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<PtGridSelection | null>(null);
 
-  // Vé không kèm PT thì không có khung giờ nào để đổi — buổi dùng cả ngày.
-  if (!ticket.withPt) return null;
-
   async function submit() {
     if (!picked) return;
     try {
@@ -405,10 +487,10 @@ function RescheduleSlotSection({
         ptId: picked.ptProfileId,
         slotStart: picked.startTime,
       });
-      toast({ type: "success", title: t("slotChanged") });
+      toast({ type: "success", title: t("bookedPtSaved") });
       onDone();
     } catch (error) {
-      toast({ type: "error", title: t("slotChangeFailed"), description: toErrorMessage(error) });
+      toast({ type: "error", title: t("bookedPtFailed"), description: toErrorMessage(error) });
     }
   }
 
@@ -417,19 +499,12 @@ function RescheduleSlotSection({
       <div className="space-y-2">
         <Button size="sm" variant="outline" onClick={() => setPicking(true)}>
           <CalendarClock className="mr-1.5 size-3.5" />
-          {t("changeSlot")}
+          {t("chooseBookedPt")}
         </Button>
-        {/* Nói thẳng vì sao không có nút đổi ngày — im lặng thì khách tưởng hỏng. */}
-        <p className="text-xs text-muted-foreground">{t("packageSameDayOnly")}</p>
-
         {picked ? (
           <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3">
             <p className="text-xs font-semibold">
-              {t("slotNew", {
-                pt: picked.ptName ?? "",
-                from: picked.startTime.slice(0, 5),
-                to: picked.endTime.slice(0, 5),
-              })}
+              {picked.ptName} · {picked.startTime.slice(0, 5)}–{picked.endTime.slice(0, 5)}
             </p>
             <div className="flex justify-end gap-2">
               <Button
@@ -441,7 +516,7 @@ function RescheduleSlotSection({
                 {t("rescheduleCancel")}
               </Button>
               <Button size="sm" onClick={submit} disabled={setPt.isPending}>
-                {t("slotConfirm")}
+                {t("confirmBookedPt")}
               </Button>
             </div>
           </div>
@@ -450,7 +525,7 @@ function RescheduleSlotSection({
 
       {picking ? (
         <DayComposer
-          branchId={ticket.gymBranchId}
+          branchId={session.gymBranchId ?? ticket.gymBranchId}
           date={session.sessionDate}
           dayIndex={session.dayIndex}
           preferredPtId={session.ptProfileId ?? 0}
@@ -468,13 +543,6 @@ function RescheduleSlotSection({
   );
 }
 
-/**
- * Vé ngày: đổi sang ngày khác.
- *
- * Không tự đoán hộ phần PT: buổi có PT thì ngày mới phải còn đúng khung giờ đó,
- * điều kiện này chỉ server biết. FE nói trước bằng một dòng gợi ý rồi để lỗi
- * thật của server hiện nguyên văn nếu PT bận.
- */
 function RescheduleDateSection({
   session,
   ticket,
@@ -487,22 +555,57 @@ function RescheduleDateSection({
   const t = useTranslations("ticket.schedule");
   const { toast } = useToast();
   const update = useUpdateSessionDate();
+  const sameDayOnly = ticket.kind !== "DAY";
+  const currentBranchId = session.gymBranchId ?? ticket.gymBranchId;
+  const [branchId, setBranchId] = useState(currentBranchId);
+  const branchChanged = branchId !== currentBranchId;
+  const { data: branches = [] } = useBookingBranches(ticket.gymProfileId);
+  const branchOptions = [
+    { id: currentBranchId, name: session.gymBranchName ?? ticket.gymBranchName },
+    ...branches.filter((branch) => branch.id !== currentBranchId),
+  ];
+  const canChangeBranch = branchOptions.length > 1;
   // Cùng luật với lịch đặt: chi nhánh đóng cửa rồi thì hôm nay không còn là
   // đích dời hợp lệ nữa, nên sớm nhất là ngày mai.
   const { bookableToday, closeTime } = useBranchBookingWindow(
     ticket.gymProfileId,
-    ticket.gymBranchId,
+    branchId,
   );
   const [open, setOpen] = useState(false);
-  const [date, setDate] = useState("");
+  const [date, setDate] = useState(session.sessionDate);
+  const [start, setStart] = useState("");
+  const [ptId, setPtId] = useState(session.ptProfileId ?? 0);
+  const hasPt = Boolean(session.ptProfileId);
+  const slots = useQuery({
+    queryKey: [...sessionKeys.all, "reschedule", session.id, date, branchId],
+    queryFn: () => ticketService.rescheduleSlots(session.id, date, branchChanged ? branchId : undefined),
+    enabled: open && hasPt && Boolean(date),
+    staleTime: 0,
+  });
+  const available = (slots.data ?? []).filter((slot) =>
+    !slot.taken && Date.parse(`${date}T${slot.startTime}+07:00`) > Date.now()
+    && (branchChanged || date !== session.sessionDate || slot.ptProfileId !== session.ptProfileId
+      || slot.startTime.slice(0, 5) !== session.ptSlotStart?.slice(0, 5)),
+  );
+  const trainers = new Map(available.map((slot) => [slot.ptProfileId, slot.ptName ?? `#${slot.ptProfileId}`]));
+  const trainerSlots = available.filter((slot) => slot.ptProfileId === ptId);
+  const canSubmit = Boolean(date) && (hasPt
+    ? slots.isSuccess && !slots.isFetching && trainerSlots.some((slot) => slot.startTime === start)
+    : branchChanged || date !== session.sessionDate);
 
   const today = todayIso();
   const expiry = ticket.expiresAt ? ticket.expiresAt.slice(0, 10) : undefined;
 
   async function submit() {
-    if (!date) return;
+    if (!canSubmit || update.isPending) return;
     try {
-      await update.mutateAsync({ sessionId: session.id, date });
+      await update.mutateAsync({
+        sessionId: session.id,
+        date,
+        slotStart: hasPt ? start : undefined,
+        ptId: hasPt ? ptId : undefined,
+        branchId: branchChanged ? branchId : undefined,
+      });
       toast({ type: "success", title: t("rescheduled") });
       onDone();
     } catch (error) {
@@ -510,57 +613,113 @@ function RescheduleDateSection({
     }
   }
 
+  if (sameDayOnly && !hasPt && !canChangeBranch) return null;
+  const actionLabel = t(sameDayOnly ? (canChangeBranch ? "rescheduleBranch" : "changeSlot") : "reschedule");
+
   if (!open) {
     return (
       <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
         <CalendarClock className="mr-1.5 size-3.5" />
-        {t("reschedule")}
+        {actionLabel}
       </Button>
     );
   }
 
   return (
     <div className="space-y-2 rounded-xl border border-border bg-muted/30 p-3">
-      <p className="text-xs font-semibold">{t("rescheduleTitle")}</p>
-      <DatePicker
+      <p className="text-sm font-semibold">{sameDayOnly ? actionLabel : t("rescheduleTitle")}</p>
+      {canChangeBranch && (
+        <Select value={String(branchId)} onValueChange={(value) => {
+          setBranchId(Number(value));
+          setStart("");
+          setPtId(session.ptProfileId ?? 0);
+        }} disabled={update.isPending}>
+          <SelectTrigger aria-label={t("rescheduleBranch")} className="w-full">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>{branchOptions.map((branch) => (
+            <SelectItem key={branch.id} value={String(branch.id)}>{branch.name}</SelectItem>
+          ))}</SelectContent>
+        </Select>
+      )}
+      {sameDayOnly ? (
+        <p className="text-xs text-muted-foreground">
+          {t(canChangeBranch ? "packageKeepDate" : "packageSameDayOnly")}
+        </p>
+      ) : <DatePicker
         value={date || null}
-        onChange={(value) => setDate(value ?? "")}
+        onChange={(value) => { setDate(value ?? ""); setStart(""); }}
         // Hạn dùng của vé là trần cứng: dời quá hạn thì server từ chối, chặn ở
         // đây để khách không chọn xong mới biết.
         minDate={bookableToday ? today : addDays(today, 1)}
         maxDate={expiry}
         placeholder={t("reschedulePlaceholder")}
+        aria-label={t("rescheduleTitle")}
         className="h-9 w-full"
-      />
+      />}
       {!bookableToday && closeTime ? (
         <p className="text-xs text-muted-foreground">{t("closedTodayAt", { time: closeTime })}</p>
       ) : null}
-      {session.ptName ? (
-        <p className="text-xs text-muted-foreground">
-          {t("reschedulePtHint", {
-            pt: session.ptName,
-            time: session.ptSlotStart?.slice(0, 5) ?? "",
-          })}
-        </p>
-      ) : null}
+      {hasPt && date && (
+        <div className="space-y-1.5">
+          <Select
+            value={trainers.has(ptId) ? String(ptId) : ""}
+            onValueChange={(value) => { setPtId(Number(value)); setStart(""); }}
+            disabled={!trainers.size || slots.isFetching || update.isPending}
+          >
+            <SelectTrigger aria-label={t("rescheduleSelectPt")} className="w-full">
+              <SelectValue placeholder={t("rescheduleSelectPt")} />
+            </SelectTrigger>
+            <SelectContent>{[...trainers].map(([id, name]) => (
+              <SelectItem key={id} value={String(id)}>{name}</SelectItem>
+            ))}</SelectContent>
+          </Select>
+          <Select value={start} onValueChange={setStart} disabled={!trainerSlots.length || slots.isFetching || update.isPending}>
+            <SelectTrigger aria-label={t("rescheduleSelectSlot")} className="w-full">
+              <SelectValue placeholder={t("rescheduleSelectSlot")} />
+            </SelectTrigger>
+            <SelectContent>{trainerSlots.map((slot) => (
+              <SelectItem key={slot.startTime} value={slot.startTime}>
+                {slot.startTime.slice(0, 5)}–{slot.endTime.slice(0, 5)}
+              </SelectItem>
+            ))}</SelectContent>
+          </Select>
+          {slots.isFetching && <p role="status" className="text-xs text-muted-foreground">{t("rescheduleLoadingSlots")}</p>}
+          {slots.isError && (
+            <p role="alert" className="text-sm text-destructive">{toErrorMessage(slots.error)}</p>
+          )}
+          {slots.isSuccess && !slots.isFetching && available.length === 0 && (
+            <p className="text-sm text-muted-foreground">{t("rescheduleNoSlots")}</p>
+          )}
+        </div>
+      )}
       <div className="flex justify-end gap-2">
         <Button
           size="sm"
           variant="ghost"
           onClick={() => {
             setOpen(false);
-            setDate("");
+            setDate(session.sessionDate);
+            setBranchId(currentBranchId);
+            setStart("");
+            setPtId(session.ptProfileId ?? 0);
           }}
           disabled={update.isPending}
         >
           {t("rescheduleCancel")}
         </Button>
-        <Button size="sm" onClick={submit} disabled={!date || update.isPending}>
+        <Button size="sm" onClick={submit}
+          disabled={!canSubmit || update.isPending}>
           {t("rescheduleConfirm")}
         </Button>
       </div>
     </div>
   );
+}
+
+function GroupClassPolicy() {
+  const t = useTranslations("groupClasses");
+  return t("startCheckPolicy");
 }
 
 /**
@@ -642,7 +801,7 @@ function CancelSection({
         onClick={() => setOpen(true)}
       >
         <CalendarX className="mr-1.5 size-3.5" />
-        {t("cancelSession")}
+        {t(session.groupClassId ? "cancelGroupSeat" : "cancelSession")}
       </Button>
     );
   }
@@ -650,7 +809,9 @@ function CancelSection({
   const data = quote.data;
   return (
     <div className="space-y-2 rounded-xl border border-destructive/30 bg-destructive/5 p-3">
-      <p className="text-xs font-semibold text-destructive">{t("cancelTitle")}</p>
+      <p className="text-xs font-semibold text-destructive">
+        {t(session.groupClassId ? "cancelGroupSeatTitle" : "cancelTitle")}
+      </p>
 
       {quote.isLoading ? (
         <p className="text-xs text-muted-foreground">{t("cancelQuoteLoading")}</p>
@@ -697,7 +858,9 @@ function CancelSection({
           />
           {/* Ngày đã huỷ KHÔNG trả lại cho vé — phải nói trước, vì đây là điều
               khách dễ hiểu ngược nhất và huỷ rồi thì không lùi được. */}
-          <p className="text-xs text-muted-foreground">{t("cancelDayNotReturned")}</p>
+          <p className="text-xs text-muted-foreground">
+            {t(session.groupClassId ? "cancelGroupSeatNote" : "cancelDayNotReturned")}
+          </p>
         </>
       ) : null}
 

@@ -1,16 +1,19 @@
 "use client";
 
+import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ModerateReviewRequest,
   reviewService,
   ReportStatus,
   ReviewRequest,
+  ReviewStatus,
 } from "@/services/review.service";
 import { reviewKeys } from "../query-keys";
 import { getErrorStatus } from "@/shared/utils/error.util";
 import { ticketService } from "@/services/ticket.service";
 import { ticketKeys } from "@/modules/ticket/query-keys";
+import { useAuthStore } from "@/modules/auth/auth.store";
 
 /** Đầu vào tạo đánh giá — kind quyết định endpoint và id đi kèm. */
 export type CreateReviewInput = { rating: number; comment?: string; mediaIds?: number[] } & (
@@ -71,10 +74,10 @@ export function useCreateReview() {
       input.kind === "gym"
         ? ticketService.reviewGym(input.ticketId, input.rating, input.comment, input.mediaIds)
         : ticketService.reviewPt(input.sessionId, input.rating, input.comment, input.mediaIds),
-    onSuccess: () => {
-      c.invalidateQueries({ queryKey: reviewKeys.all });
-      c.invalidateQueries({ queryKey: ticketKeys.all });
-    },
+    onSuccess: () => Promise.all([
+      c.invalidateQueries({ queryKey: reviewKeys.all }),
+      c.invalidateQueries({ queryKey: ticketKeys.all }),
+    ]),
   });
 }
 
@@ -83,19 +86,34 @@ export function useCreateReview() {
  *
  * BE chặn bằng existsByTicket_Id / existsBySession_Id nên mọi trạng thái đánh
  * giá đều tính, kể cả cái đã bị kiểm duyệt gỡ; danh sách này lấy từ
- * /reviews/me nên khớp đúng luật đó. Xin size lớn vì số đánh giá của một khách
- * bị chặn trên bởi số vé và số buổi họ đã tập.
+ * /reviews/me nên khớp đúng luật đó.
  */
 export function useMyReviewedTargets() {
+  const user = useAuthStore((state) => state.user);
   const query = useQuery({
-    queryKey: reviewKeys.list("customer-reviewed"),
-    queryFn: () => reviewService.getMine({ size: 200 }),
+    queryKey: reviewKeys.list("customer-reviewed", user?.id),
+    queryFn: async () => {
+      const size = 200;
+      const first = await reviewService.getMine({ page: 0, size });
+      const items = [...(first.content ?? [])];
+      for (let page = 1; page < (first.totalPages ?? 0); page++) {
+        const next = await reviewService.getMine({ page, size });
+        items.push(...(next.content ?? []));
+      }
+      return items;
+    },
+    enabled: user?.role === "ROLE_CUSTOMER",
   });
-  const items = query.data?.content ?? [];
-  return {
-    ticketIds: new Set(items.filter((r) => r.ticketId != null).map((r) => r.ticketId!)),
-    sessionIds: new Set(items.filter((r) => r.sessionId != null).map((r) => r.sessionId!)),
-  };
+  const targets = useMemo(() => {
+    const ticketIds = new Set<number>();
+    const sessionIds = new Set<number>();
+    for (const review of query.data ?? []) {
+      if (review.ticketId != null) ticketIds.add(review.ticketId);
+      if (review.sessionId != null) sessionIds.add(review.sessionId);
+    }
+    return { ticketIds, sessionIds };
+  }, [query.data]);
+  return { ...targets, ready: query.data !== undefined, error: query.error, refetch: query.refetch };
 }
 
 export function useDeleteReview() {
@@ -145,10 +163,17 @@ export function useReportReview() {
 }
 
 // ---- Moderator/Admin (UC-071) ----
-export function useReviewReports(status: ReportStatus = "OPEN") {
+export function useReviewsForModeration(page: number, status?: ReviewStatus) {
   return useQuery({
-    queryKey: [...reviewKeys.all, "reports", status],
-    queryFn: () => reviewService.getReports(status),
+    queryKey: [...reviewKeys.all, "moderation", page, status],
+    queryFn: () => reviewService.getForModeration(page, status),
+  });
+}
+
+export function useReviewReports(status: ReportStatus = "OPEN", page = 0) {
+  return useQuery({
+    queryKey: [...reviewKeys.all, "reports", status, page],
+    queryFn: () => reviewService.getReports(status, { page }),
   });
 }
 

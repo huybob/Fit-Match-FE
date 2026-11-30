@@ -31,6 +31,9 @@ import {
 import { AddressPinMap } from "@/shared/components/map/address-pin-map";
 import { usePinAddress } from "@/shared/components/map/use-pin-address";
 
+const MIN_BRANCH_CAPACITY = 1;
+const MAX_BRANCH_CAPACITY = 2_147_483_647;
+
 
 /**
  * Chuỗi gửi đi geocode. Ghép ĐÚNG thứ tự BE dùng (`AddressGeocoder`:
@@ -212,10 +215,21 @@ export default function GymBranchesPage() {
     mutationFn: (id: number) => gymService.deactivateBranch(id),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["gym-branches"] });
+      qc.invalidateQueries({ queryKey: ["gym-facilities"] });
       setConfirmId(null);
       toast({ type: "success", title: t("gym.branches.disabled") });
     },
     onError: (e) => toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) })
+  });
+
+  const reactivateMut = useMutation({
+    mutationFn: gymService.reactivateBranch,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["gym-branches"] });
+      qc.invalidateQueries({ queryKey: ["gym-facilities"] });
+      toast({ type: "success", title: t("gym.branches.reactivated") });
+    },
+    onError: (e) => toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) }),
   });
 
   function openCreate() {
@@ -308,8 +322,20 @@ export default function GymBranchesPage() {
     // trực tiếp. Không có số thì CSKH phải lần ngược lên số tổng của gym.
     if (!phone.trim()) { toast({ type: "warning", title: t("gym.branches.phoneRequired") }); return; }
     if (!isVietnamPhone(phone)) { toast({ type: "warning", title: t("gym.branches.phoneInvalid") }); return; }
-    if (capacity && (!Number.isInteger(Number(capacity)) || Number(capacity) <= 0)) {
-      toast({ type: "warning", title: t("gym.branches.capacityInvalid") }); return;
+    const branchCapacity = capacity === "" ? undefined : Number(capacity);
+    if (branchCapacity !== undefined) {
+      if (!/^-?[0-9]+$/.test(capacity)) {
+        toast({ type: "warning", title: t("gym.branches.capacityInvalid") });
+        return;
+      }
+      if (branchCapacity < MIN_BRANCH_CAPACITY) {
+        toast({ type: "warning", title: t("gym.branches.capacityBelowMin", { min: MIN_BRANCH_CAPACITY }) });
+        return;
+      }
+      if (branchCapacity > MAX_BRANCH_CAPACITY) {
+        toast({ type: "warning", title: t("gym.branches.capacityAboveMax", { max: MAX_BRANCH_CAPACITY }) });
+        return;
+      }
     }
 
     /**
@@ -336,7 +362,7 @@ export default function GymBranchesPage() {
       district: ward.trim() || undefined,
       phone: phone.trim(),
       amenities: amenities.trim() || undefined,
-      capacity: capacity ? Number(capacity) : undefined,
+      capacity: branchCapacity,
       latitude: pinned.lat,
       longitude: pinned.lng,
       placeId: pinned.placeId,
@@ -462,12 +488,17 @@ export default function GymBranchesPage() {
                         <Pencil className="size-3.5" />
                         {t("common.actions.edit")}
                       </Button>
-                      {b.active !== false && (
+                      {b.active === false ? (
+                        <Button variant="link" size="inline" disabled={reactivateMut.isPending || b.id == null}
+                          onClick={() => b.id != null && reactivateMut.mutate(b.id)}>
+                          {t("gym.branches.reactivate")}
+                        </Button>
+                      ) : (
                         <button
                           onClick={() => b.id != null && setConfirmId(b.id)}
                           className="flex items-center gap-1 text-xs font-semibold text-muted-foreground hover:text-destructive"
                         >
-                          <Ban className="size-3.5" /> {t("common.states.stopped")}
+                          <Ban className="size-3.5" /> {t("gym.branches.disable")}
                         </button>
                       )}
                     </div>
@@ -589,7 +620,7 @@ export default function GymBranchesPage() {
           </div>
           <div>
             <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("gym.branches.capacityInput")}</label>
-            <Input type="number" min={1} value={capacity} onChange={e => setCapacity(e.target.value)} placeholder={t("gym.branches.capacityPlaceholder")} />
+            <Input type="number" min={MIN_BRANCH_CAPACITY} max={MAX_BRANCH_CAPACITY} step={1} value={capacity} onChange={e => setCapacity(e.target.value)} placeholder={t("gym.branches.capacityPlaceholder")} />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <Button onClick={closeForm} className="bg-card border border-border text-muted-foreground hover:bg-muted/40 shadow-none">{t("common.actions.cancel")}</Button>

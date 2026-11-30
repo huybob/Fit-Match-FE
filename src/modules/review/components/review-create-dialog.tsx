@@ -58,22 +58,16 @@ export function ReviewCreateDialog({
     >
       <form
         className="space-y-4"
-        onSubmit={form.handleSubmit(async (v) => {
-          try {
-            await create.mutateAsync(
-              target.kind === "gym"
-                ? { kind: "gym", ticketId: target.ticketId, ...v }
-                : { kind: "pt", sessionId: target.sessionId, ...v },
-            );
-            toast({ type: "success", title: t("review.created") });
-            onClose();
-          } catch (e) {
-            toast({
-              type: "error",
-              title: t("review.requestFailed"),
-              description: toErrorMessage(e),
-            });
-          }
+        onSubmit={form.handleSubmit((v) => {
+          create.mutate(
+            target.kind === "gym"
+              ? { kind: "gym", ticketId: target.ticketId, ...v }
+              : { kind: "pt", sessionId: target.sessionId, ...v },
+            { onSuccess: () => {
+              toast({ type: "success", title: t("review.created") });
+              onClose();
+            } },
+          );
         })}
       >
         <p className="rounded-xl bg-muted/50 px-3 py-2 text-sm text-muted-foreground">
@@ -111,7 +105,8 @@ export function ReviewCreateDialog({
           />
         </FieldShell>
 
-        <Button disabled={create.isPending}>{t("review.submit")}</Button>
+        {create.isError && <p role="alert" className="text-sm text-destructive">{toErrorMessage(create.error)}</p>}
+        <Button type="submit" disabled={create.isPending}>{t("review.submit")}</Button>
       </form>
     </Dialog>
   );

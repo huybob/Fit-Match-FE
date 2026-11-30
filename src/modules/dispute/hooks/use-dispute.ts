@@ -61,11 +61,13 @@ export function useDisputeDecision() {
   return useMutation({
     mutationFn: ({ id, action, payload, note }: {
       id: number;
-      action: "review" | "resolve" | "close" | "escalate";
+      action: "requestGymEvidence" | "review" | "resolve" | "close" | "escalate";
       payload?: ResolveDisputeRequest;
       note?: string;
     }) => {
       switch (action) {
+        case "requestGymEvidence":
+          return disputeService.requestGymEvidence(id, note);
         case "review":
           return disputeService.review(id);
         case "resolve":

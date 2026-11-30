@@ -41,10 +41,11 @@ export function useWithdrawals(
 }
 
 /** UC-061: số dư ví của chủ ví tương ứng scope. */
-export function useWallet(owner: WalletOwnerType) {
+export function useWallet(owner: WalletOwnerType, enabled = true) {
   return useQuery({
     queryKey: walletKeys.wallet(owner),
     queryFn: () => walletService.getWallet(owner),
+    enabled,
   });
 }
 

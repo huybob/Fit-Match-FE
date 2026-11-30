@@ -422,7 +422,7 @@ function EmergencyContactCard({ user }: { user: AuthUser }) {
     setSaving(true);
     try {
       const updated = await authService.updateProfile({
-        emergencyContact: { name, relationship, phone },
+        emergencyContact: { name: name.trim(), relationship: relationship.trim(), phone: phone.trim() },
       });
       updateUser(updated);
       toast({ type: "success", title: t("member.profile.emergencyUpdated") });
@@ -445,6 +445,7 @@ function EmergencyContactCard({ user }: { user: AuthUser }) {
           <Input
             value={name}
             onChange={(e) => setName(e.target.value)}
+            maxLength={255}
             placeholder={t("member.profile.contactNamePlaceholder")}
             className="h-11 border-border rounded-lg text-base"
           />
@@ -454,6 +455,7 @@ function EmergencyContactCard({ user }: { user: AuthUser }) {
           <Input
             value={relationship}
             onChange={(e) => setRelationship(e.target.value)}
+            maxLength={255}
             placeholder={t("member.profile.relationshipPlaceholder")}
             className="h-11 border-border rounded-lg text-base"
           />

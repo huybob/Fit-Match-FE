@@ -4,23 +4,27 @@ const ticketName = "Gói tập toàn diện 30 ngày kết hợp huấn luyện 
 const serviceName = "Phục hồi thể lực và xông hơi sau mỗi buổi tập cùng chuyên gia";
 
 async function mockCheckout(page: Page) {
-  await page.context().addCookies([{ name: "fitmatch.locale", value: "vi", url: test.info().project.use.baseURL! }]);
-  await page.addInitScript(() => {
-    localStorage.setItem("fitmatch.auth.tokens", JSON.stringify({
-      accessToken: "layout-test", refreshToken: "layout-test", expiresAt: Date.now() + 3_600_000,
-    }));
-    localStorage.setItem("fitmatch.theme", "light");
-  });
+  const url = test.info().project.use.baseURL!;
+  await page.context().addCookies([
+    { name: "fitmatch.locale", value: "vi", url },
+    { name: "fitmatch.session", value: "1", url },
+  ]);
+  await page.addInitScript(() => localStorage.setItem("fitmatch.theme", "light"));
   await page.route("**/api/**", async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const services = [{ id: 2, name: serviceName, price: 1_500_000, description: "Dịch vụ bổ sung cho toàn bộ gói tập tại phòng gym." }];
     let data: unknown = [];
-    if (pathname.endsWith("/user/profile")) {
+    if (pathname.endsWith("/auth/refresh")) {
+      data = { accessToken: "layout-test", expiresIn: 3_600_000 };
+    } else if (pathname.endsWith("/user/profile")) {
       data = { id: 1, username: "layout-test", fullName: "Khách hàng", role: "ROLE_CUSTOMER", emailVerified: true };
     } else if (pathname.endsWith("/ticket-types")) {
       data = [{ id: 1, name: ticketName, kind: "PACKAGE", dayCount: 30, minutesPerDay: 90,
         price: 15_000_000, ptSurchargePerDay: 1_000_000, priceWithPt: 45_000_000,
+        status: "PUBLISHED", active: true, branches: [{ id: 2, name: "Chi nhánh Trung tâm" }],
         description: "Tập luyện không giới hạn với đầy đủ quyền lợi và hỗ trợ chuyên sâu từ huấn luyện viên." }];
+    } else if (pathname.endsWith("/branches")) {
+      data = [{ id: 2, name: "Chi nhánh Trung tâm" }];
     } else if (pathname.endsWith("/services")) {
       data = services;
     } else if (pathname.endsWith("/tickets/quote")) {
@@ -30,8 +34,19 @@ async function mockCheckout(page: Page) {
         loyaltyPointsUsed: 0, loyaltyPointsAvailable: 100, services };
     } else if (pathname.endsWith("/loyalty")) {
       data = { pointsBalance: 100, pointValue: 1000, vndPerPoint: 10000, history: { content: [] } };
-    } else if (pathname.includes("unread")) {
-      data = { unreadCount: 0 };
+    } else if (pathname === "/api/customer/wallet") {
+      data = { id: 1, heldBalance: 0, pendingBalance: 0, availableBalance: 0, frozenBalance: 0 };
+    } else if (pathname === "/api/notifications/unread-count") {
+      data = { count: 0 };
+    } else if (pathname === "/api/tickets/8") {
+      data = {
+        id: 8, customerId: 1, customerName: "Khách hàng", ticketTypeId: 1,
+        ticketTypeName: ticketName, gymProfileId: 1, gymName: "Gym Trung tâm",
+        gymBranchId: 2, gymBranchName: "Chi nhánh Trung tâm",
+        kind: "PACKAGE", dayCount: 30, minutesPerDay: 90, withPt: true,
+        unitPrice: 15_000_000, ptSurchargePerDay: 1_000_000, totalAmount: 46_500_000,
+        payableAmount: 46_500_000, status: "PENDING_PAYMENT", settlementStatus: "NONE",
+      };
     } else if (/\/tickets\/\d+\/payment$/.test(pathname)) {
       data = { id: 8, status: "PENDING", amount: 46_500_000,
         refCode: "FITMATCH1234567890ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", expiresAt: "2099-11-05T12:00:00" };

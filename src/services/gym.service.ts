@@ -11,6 +11,7 @@ import type {
   GymPtResponse,
   GymVerificationStatusResponse,
   OperatingHour,
+  PendingPtCertification,
   PtCertInput,
   PtCertResponse,
   PtDocInput,
@@ -25,7 +26,7 @@ import type {
   PtAssignmentInput,
   PtPerformance,
 } from "@/types/Trainer";
-import type { PaginationParams } from "@/shared/types/pagination.type";
+import type { PaginatedResult, PaginationParams } from "@/shared/types/pagination.type";
 import type { MediaImageType } from "@/types/Media";
 
 /**
@@ -107,6 +108,7 @@ export const gymService = {
   editBranch: (id: number, payload: BranchInput) =>
     api.put<BranchResponse, BranchInput>(`/gym/branches/${id}`, payload),
   deactivateBranch: (id: number) => api.deleteRaw(`/gym/branches/${id}`),
+  reactivateBranch: (id: number) => api.put<BranchResponse, undefined>(`/gym/branches/${id}/reactivate`, undefined),
 
   // ── Operator workspace: facilities (UC-47..49) ──
   listOwnFacilities: () => api.get<FacilityResponse[]>("/gym/facilities"),
@@ -145,12 +147,18 @@ export const gymService = {
   updatePtStatus: (id: number, payload: PtStatusInput) =>
     api.patch<GymPtResponse, PtStatusInput>(`/gym/pts/${id}/status`, payload),
 
+  listPendingPtCerts: (pageNumber: number) =>
+    api.get<PaginatedResult<PendingPtCertification>>("/gym/pts/certifications/pending", {
+      params: { page: pageNumber, size: 10 },
+    }),
   listPtCerts: (ptId: number) =>
     api.get<PtCertResponse[]>(`/gym/pts/${ptId}/certifications`),
   addPtCert: (ptId: number, payload: PtCertInput) =>
     api.post<PtCertResponse, PtCertInput>(`/gym/pts/${ptId}/certifications`, payload),
   updatePtCert: (ptId: number, certId: number, payload: PtCertInput) =>
     api.put<PtCertResponse, PtCertInput>(`/gym/pts/${ptId}/certifications/${certId}`, payload),
+  reviewPtCert: (ptId: number, certId: number, approved: boolean) =>
+    api.put<PtCertResponse, { approved: boolean }>(`/gym/pts/${ptId}/certifications/${certId}/review`, { approved }),
   deletePtCert: (ptId: number, certId: number) =>
     api.deleteRaw(`/gym/pts/${ptId}/certifications/${certId}`),
 
@@ -173,6 +181,7 @@ export const gymService = {
     api.deleteRaw(`/gym/pts/${ptId}/assignments/${assignmentId}`),
 
   /** UC-023 (B-17): hiệu suất PT — rating, buổi hoàn thành/huỷ, tranh chấp. */
+  getMyPtPerformance: () => api.get<PtPerformance>("/pt/performance"),
   getPtPerformance: (ptId: number) =>
     api.get<PtPerformance>(`/gym/pts/${ptId}/performance`),
 };

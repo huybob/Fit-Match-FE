@@ -11,6 +11,7 @@ import { marketplaceService } from "@/services/marketplace.service";
 import { isoWeekday, vietnamClock } from "../calendar-date.util";
 import { loyaltyKeys } from "@/modules/loyalty/hooks/use-loyalty";
 import { disputeKeys } from "@/modules/dispute/hooks/use-dispute";
+import { walletKeys } from "@/modules/wallet/query-keys";
 import {
   gymCalendarKeys,
   ptAvailabilityKeys,
@@ -55,6 +56,7 @@ export function usePurchaseTicket() {
       // Mua vé bằng điểm là TIÊU điểm ngay lúc tạo vé — số dư cũ còn trong cache
       // sẽ khiến lần mua tiếp theo hiện số điểm không còn nữa.
       client.invalidateQueries({ queryKey: loyaltyKeys.balance });
+      client.invalidateQueries({ queryKey: walletKeys.all });
     },
   });
 }
@@ -100,7 +102,10 @@ export function useCancelUnpaidTicket() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (id: number) => ticketService.cancelUnpaid(id),
-    onSuccess: invalidateTickets(client),
+    onSuccess: () => {
+      invalidateTickets(client)();
+      return client.invalidateQueries({ queryKey: loyaltyKeys.balance });
+    },
   });
 }
 
@@ -159,8 +164,8 @@ export function useScheduleTicket() {
  * Trong lúc chưa tải xong thì coi như còn đặt được: chặn nhầm một lựa chọn hợp
  * lệ khó chịu hơn nhiều so với để BE từ chối một lựa chọn sai.
  */
-export function useBranchBookingWindow(gymProfileId?: number, gymBranchId?: number) {
-  const { data } = useQuery({
+export function useBookingBranches(gymProfileId?: number) {
+  return useQuery({
     queryKey: ["gym-branches", gymProfileId],
     queryFn: () => marketplaceService.getGymBranches(gymProfileId!),
     enabled: Boolean(gymProfileId),
@@ -168,6 +173,10 @@ export function useBranchBookingWindow(gymProfileId?: number, gymBranchId?: numb
     staleTime: 5 * 60 * 1000,
   });
 
+}
+
+export function useBranchBookingWindow(gymProfileId?: number, gymBranchId?: number) {
+  const { data } = useBookingBranches(gymProfileId);
   const hours = data?.find((branch) => branch.id === gymBranchId)?.operatingHours;
   if (!hours?.length) {
     return { bookableToday: true, closeTime: undefined as string | undefined };
@@ -191,18 +200,22 @@ export function useBranchBookingWindow(gymProfileId?: number, gymBranchId?: numb
 
 /** Lịch của khách trong khoảng ngày — dùng cho cảnh báo trùng ngày (câu 29). */
 export function useMySessions(from: string, to: string, enabled = true) {
+  const today = vietnamClock().date;
   return useQuery({
     queryKey: sessionKeys.mine(from, to),
     queryFn: () => ticketService.mySessions(from, to),
     enabled: enabled && Boolean(from && to),
+    refetchOnWindowFocus: "always",
+    refetchInterval: from <= today && today <= to ? 15_000 : false,
   });
 }
 
 export function useUpdateSessionDate() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ sessionId, date }: { sessionId: number; date: string }) =>
-      ticketService.updateSessionDate(sessionId, date),
+    mutationFn: ({ sessionId, date, slotStart, ptId, branchId }: {
+      sessionId: number; date: string; slotStart?: string; ptId?: number; branchId?: number;
+    }) => ticketService.updateSessionDate(sessionId, date, slotStart, ptId, branchId),
     onSuccess: () => {
       invalidateTickets(client)();
       client.invalidateQueries({ queryKey: ptAvailabilityKeys.all });
@@ -267,14 +280,6 @@ export function useCancelSession() {
       // ["wallet"] là tiền tố của cả walletKeys.wallet(owner) lẫn .transactions.
       client.invalidateQueries({ queryKey: ["wallet"] });
     },
-  });
-}
-
-export function useCheckInSession() {
-  const client = useQueryClient();
-  return useMutation({
-    mutationFn: (sessionId: number) => ticketService.checkIn(sessionId),
-    onSuccess: invalidateTickets(client),
   });
 }
 
@@ -344,18 +349,21 @@ export function useBranchServices(branchId: number) {
  * một truy vấn mới với from/to tương ứng.
  */
 export function useGymCalendar(branchId: number, from: string, to: string) {
+  const today = vietnamClock().date;
   return useQuery({
     queryKey: gymCalendarKeys.range(branchId, from, to),
     queryFn: () => ticketService.gymCalendar(branchId, from, to),
     enabled: branchId > 0 && Boolean(from && to),
+    refetchOnWindowFocus: "always",
+    refetchInterval: from <= today && today <= to ? 15_000 : false,
   });
 }
 
 export function useConfirmPtSession() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: ({ sessionId, evidenceUrl }: { sessionId: number; evidenceUrl: string }) =>
-      ticketService.confirmPtSession(sessionId, evidenceUrl),
+    mutationFn: ({ sessionId, evidenceUrl, status }: { sessionId: number; evidenceUrl: string; status: "PRESENT" | "ABSENT" }) =>
+      ticketService.confirmPtSession(sessionId, evidenceUrl, status),
     onSuccess: () => client.invalidateQueries({ queryKey: gymCalendarKeys.all }),
   });
 }

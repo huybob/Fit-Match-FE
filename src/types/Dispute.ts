@@ -12,6 +12,9 @@ export type DisputeResolution =
 
 /** DisputeResponse của BE (UC-063..068). */
 export interface Dispute {
+  gymEvidenceRequestedAt?: string;
+  gymEvidenceRequestNote?: string;
+  gymEvidenceSubmittedAt?: string;
   id: number;
   ticketId?: number;
   /** Có khi tranh chấp nhắm vào MỘT buổi tập thay vì cả vé. */

@@ -1,12 +1,12 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { useQuery, useMutation } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertCircle, Loader2, Building2, Eye, ScrollText } from "lucide-react";
 import { gymService } from "@/services/gym.service";
 import type { GymPolicy, UpdateGymProfileInput } from "@/types/Gym";
 import { useToast } from "@/lib/toast-provider";
-import { toErrorMessage } from "@/shared/utils/error.util";
+import { getErrorStatus, toErrorMessage } from "@/shared/utils/error.util";
 import { isVietnamPhone } from "@/shared/utils/phone.util";
 import { Button } from "@/shared/components/ui/button";
 import { Input } from "@/shared/components/ui/input";
@@ -28,7 +28,18 @@ function PoliciesSection() {
   const { toast } = useToast();
   const [policy, setPolicy] = useState<GymPolicy>({});
 
-  const query = useQuery({ queryKey: ["gym-policies"], queryFn: gymService.getPolicies });
+  const client = useQueryClient();
+  const query = useQuery({
+    queryKey: ["gym-policies"],
+    queryFn: async () => {
+      try {
+        return await gymService.getPolicies();
+      } catch (error) {
+        if (getErrorStatus(error) === 404) return null;
+        throw error;
+      }
+    },
+  });
 
   useEffect(() => {
     if (query.data) setPolicy(query.data);
@@ -47,7 +58,10 @@ function PoliciesSection() {
         cancelPartialRefundHours: policy.cancelPartialRefundHours ?? undefined,
         cancelPartialRefundPercent: policy.cancelPartialRefundPercent ?? undefined,
       }),
-    onSuccess: () => toast({ type: "success", title: t("gym.settings.policySaved") }),
+    onSuccess: (savedPolicy) => {
+      client.setQueryData(["gym-policies"], savedPolicy);
+      toast({ type: "success", title: t("gym.settings.policySaved") });
+    },
     onError: (e) => toast({ type: "error", title: t("common.states.error"), description: toErrorMessage(e) }),
   });
 
@@ -68,6 +82,11 @@ function PoliciesSection() {
       </p>
       {query.isLoading ? (
         <div className="flex justify-center py-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>
+      ) : query.isError ? (
+        <div role="alert" className="space-y-2 text-sm">
+          <p>{toErrorMessage(query.error)}</p>
+          <Button variant="outline" onClick={() => void query.refetch()}>{t("common.actions.retry")}</Button>
+        </div>
       ) : (
         <div className="space-y-4">
           {fields.map(({ key, label, placeholder }) => (

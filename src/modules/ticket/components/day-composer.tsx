@@ -39,6 +39,7 @@ interface DayComposerProps {
    * điểm kết thúc của cả chuỗi.
    */
   requiredMinutes?: number | null;
+  singleSlotRequired?: boolean;
 }
 
 /**
@@ -61,6 +62,7 @@ export function DayComposer({
   onClose,
   preferredPtId = 0,
   requiredMinutes,
+  singleSlotRequired,
 }: DayComposerProps) {
   const t = useTranslations("ticket.schedule");
   const fmt = useFormatters();
@@ -77,7 +79,9 @@ export function DayComposer({
   const { data: cells, isLoading } = usePtSlotGrid(
     branchId, date, date, undefined, true, requiredMinutes ?? undefined,
   );
-  const free = useMemo(() => (cells ?? []).filter((c) => !c.taken), [cells]);
+  const free = useMemo(() => (cells ?? []).filter((c) =>
+    !c.taken && (!singleSlotRequired || c.slotCount === 1),
+  ), [cells, singleSlotRequired]);
 
   /** Khung giờ có thật trong ngày — cột giờ cố định sẽ bỏ sót khung lẻ như 18:30. */
   const times = useMemo(
@@ -101,13 +105,15 @@ export function DayComposer({
       .sort((a, b) => Number(b.id === preferredPtId) - Number(a.id === preferredPtId));
   }, [free, preferredPtId]);
 
-  const { data: atTime, isLoading: timeLoading } = usePtSlotSearch(
+  const { data: searchCells, isLoading: timeLoading } = usePtSlotSearch(
     branchId,
     date,
     pickedTime,
     direction === "byTime" && Boolean(pickedTime),
     requiredMinutes ?? undefined,
   );
+
+  const atTime = (searchCells ?? []).filter((cell) => !singleSlotRequired || cell.slotCount === 1);
 
   function choose(cell: (typeof free)[number]) {
     onSelect({

@@ -12,8 +12,10 @@ let refreshRequest: Promise<string> | null = null;
 
 export const axiosClient = axios.create({
   baseURL: env.apiBaseUrl,
+  withCredentials: true,
   headers: {
     Accept: "application/json",
+    "X-FitMatch-Request": "1",
   },
   paramsSerializer: (params) => {
     const searchParams = new URLSearchParams();
@@ -39,25 +41,34 @@ axiosClient.interceptors.request.use((config) => {
   return config;
 });
 
-async function refreshAccessToken() {
-  const tokens = tokenStorage.get();
-  if (!tokens?.refreshToken) throw new Error("Refresh token is unavailable");
-
-  const response = await axios.post<RefreshResponse>(`${env.apiBaseUrl}/auth/refresh`, {
-    refreshToken: tokens.refreshToken,
-  });
+async function requestRefresh() {
+  const response = await axios.post<RefreshResponse>(`${env.apiBaseUrl}/auth/refresh`, null,
+    { withCredentials: true, headers: { "X-FitMatch-Request": "1" } });
   const auth = response.data.data;
 
-  if (!response.data.success || !auth?.accessToken || !auth.refreshToken) {
+  if (!response.data.success || !auth?.accessToken) {
     throw new Error(response.data.message ?? "Unable to refresh session");
   }
 
   tokenStorage.set({
     accessToken: auth.accessToken,
-    refreshToken: auth.refreshToken,
     expiresAt: Date.now() + (auth.expiresIn ?? 0),
   });
   return auth.accessToken;
+}
+
+export function refreshAccessToken(): Promise<string> {
+  // A single shared HttpOnly cookie rotates across tabs; serialize requests using
+  // the browser's origin-wide lock so simultaneous reloads never reuse a token.
+  if (refreshRequest) return refreshRequest;
+  const pending = (async () => {
+    if (typeof navigator !== "undefined" && navigator.locks) {
+      return await navigator.locks.request("fitmatch-refresh", requestRefresh);
+    }
+    return await requestRefresh();
+  })().finally(() => { refreshRequest = null; });
+  refreshRequest = pending;
+  return pending;
 }
 
 axiosClient.interceptors.response.use(
@@ -67,17 +78,14 @@ axiosClient.interceptors.response.use(
     // F-1 (audit 2026-07-17): chỉ loại các endpoint cấp/làm mới phiên khỏi refresh-retry.
     // Trước đây loại cả /auth/change-password (endpoint cần Bearer) — token hết hạn
     // đúng lúc đổi mật khẩu sẽ fail thẳng thay vì được refresh.
-    const NO_REFRESH_ENDPOINTS = ["/auth/login", "/auth/google", "/auth/refresh", "/auth/register"];
+    const NO_REFRESH_ENDPOINTS = ["/auth/login", "/auth/google", "/auth/refresh", "/auth/register", "/auth/logout"];
     const isAuthEndpoint = NO_REFRESH_ENDPOINTS.some((path) => request?.url?.startsWith(path));
 
-    if (error.response?.status === 401 && request && !request._retry && !isAuthEndpoint && tokenStorage.get()?.refreshToken) {
+    if (error.response?.status === 401 && request && !request._retry && !isAuthEndpoint && tokenStorage.hasSession()) {
       request._retry = true;
 
       try {
-        refreshRequest ??= refreshAccessToken().finally(() => {
-          refreshRequest = null;
-        });
-        const accessToken = await refreshRequest;
+        const accessToken = await refreshAccessToken();
         request.headers.Authorization = `Bearer ${accessToken}`;
         return axiosClient(request);
       } catch {

@@ -64,7 +64,7 @@ export const walletService = {
     api.put<BankAccount, BankAccountDto>(`/me/bank-accounts/${id}`, payload),
   setDefaultBankAccount: (id: number) =>
     api.post<BankAccount, undefined>(`/me/bank-accounts/${id}/default`, undefined),
-  deleteBankAccount: (id: number) => api.delete<void>(`/me/bank-accounts/${id}`),
+  deleteBankAccount: (id: number) => api.deleteVoid(`/me/bank-accounts/${id}`),
 
   // ---- Admin / Finance (UC-062) ----
   getAll: (status?: WithdrawalStatus, ownerType?: WalletOwnerType) =>

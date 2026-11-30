@@ -35,6 +35,8 @@ export const disputeService = {
     }),
   adminDetail: (id: number) => api.get<Dispute>(`/admin/disputes/${id}`),
   adminEvidence: (id: number) => api.get<DisputeEvidence[]>(`/admin/disputes/${id}/evidence`),
+  requestGymEvidence: (id: number, note?: string) =>
+    api.post<Dispute>(`/admin/disputes/${id}/request-gym-evidence`, { note }),
   review: (id: number) => api.post<Dispute>(`/admin/disputes/${id}/review`),
   resolve: (id: number, payload: ResolveDisputeRequest) =>
     api.post<Dispute, ResolveDisputeRequest>(`/admin/disputes/${id}/resolve`, payload),

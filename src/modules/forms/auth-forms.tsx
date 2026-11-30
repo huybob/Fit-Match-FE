@@ -292,13 +292,22 @@ export function RegisterForm() {
             )}
           </div>
           <div className="space-y-1.5">
-            <label className="text-base text-foreground">{t("common.table.phone")}</label>
+            <label htmlFor="register-phone" className="text-base text-foreground">{t("common.table.phone")}</label>
             <Input
+              id="register-phone"
+              type="tel"
               autoComplete="tel"
+              aria-invalid={!!form.formState.errors.phone}
+              aria-describedby={form.formState.errors.phone ? "register-phone-error" : undefined}
               placeholder="0901 234 567"
               className="h-11 border-border rounded-lg text-base"
               {...form.register("phone")}
             />
+            {form.formState.errors.phone && (
+              <p id="register-phone-error" role="alert" className="text-xs text-destructive">
+                {form.formState.errors.phone.message}
+              </p>
+            )}
           </div>
         </div>
 
@@ -347,11 +356,11 @@ export function RegisterForm() {
                 />
                 <span className="text-base text-muted-foreground">
                   {t("auth.agreeTo")}{" "}
-                  <Link href="#" className="text-primary hover:underline">
+                  <Link href="/terms" className="text-primary hover:underline">
                     {t("auth.terms")}
                   </Link>{" "}
                   {t("auth.and")}{" "}
-                  <Link href="#" className="text-primary hover:underline">
+                  <Link href="/privacy" className="text-primary hover:underline">
                     {t("auth.privacy")}
                   </Link>
                   .

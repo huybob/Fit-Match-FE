@@ -138,7 +138,7 @@ export function FileUpload({
   }
 
   const displayName = localName || (value ? (fileNameOf(value) ?? t("upload.uploaded")) : null);
-  const isImage = !!preview || (!!value && IMAGE_RE.test(value));
+  const isImage = !!preview || (folder !== "documents" && !!value && IMAGE_RE.test(value));
   const imgSrc = preview || resolveFileUrl(value);
 
   return (

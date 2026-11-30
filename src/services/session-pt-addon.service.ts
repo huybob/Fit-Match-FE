@@ -10,9 +10,11 @@ export interface PtAddon {
   holdExpiresAt: string;
   paymentNeedsReview?: boolean;
   paymentOrder?: PaymentOrder;
+  extraHours?: number;
+  extraBlocks?: number;
 }
 export interface PtAddonQuote { amount: number; cutoff: string; holdMinutes: number }
-export interface PtAddonSelection { ptId: number; slotStart: string; expectedAmount?: number }
+export interface PtAddonSelection { ptId: number; slotStart: string; extraBlocks?: number; expectedAmount?: number }
 export const ptAddonService = {
   list: (sessionId: number) => api.get<PtAddon[]>(`/sessions/${sessionId}/pt-addons`),
   quote: (sessionId: number, body: PtAddonSelection) => api.post<PtAddonQuote>(`/sessions/${sessionId}/pt-addons/quote`, body),

@@ -232,7 +232,7 @@ function ResolveDialog({ txn, onClose }: { txn: PaymentTransaction; onClose: () 
 export default function AdminPaymentReconciliationPage() {
   const t = useTranslations();
   const [reconStatus, setReconStatus] = useState<string>("NEEDS_REVIEW");
-  const [anomaly, setAnomaly] = useState<string>("");
+  const [anomaly, setAnomaly] = useState<string>("ALL");
   const [page, setPage] = useState(0);
   const [action, setAction] = useState<{ txn: PaymentTransaction; kind: "apply" | "resolve" } | null>(null);
 
@@ -246,7 +246,7 @@ export default function AdminPaymentReconciliationPage() {
     queryFn: () =>
       adminService.listPaymentTransactions({
         reconStatus,
-        anomaly: (anomaly || undefined) as PaymentTxnAnomaly | undefined,
+        anomaly: anomaly === "ALL" ? undefined : anomaly as PaymentTxnAnomaly,
         page,
         size: PAGE_SIZE,
       }),
@@ -293,7 +293,7 @@ export default function AdminPaymentReconciliationPage() {
           <Select value={reconStatus} onValueChange={(v) => { setReconStatus(v); setPage(0); }}>
             <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t("common.filters.allStatuses")} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t("common.filters.allStatuses")}</SelectItem>
+              <SelectItem value="ALL">{t("common.filters.allStatuses")}</SelectItem>
               {RECON_STATUS_ORDER.map((s) => (
                 <SelectItem key={s} value={s}>{t(`admin.payments.recon.${s}`)}</SelectItem>
               ))}
@@ -304,7 +304,7 @@ export default function AdminPaymentReconciliationPage() {
           <Select value={anomaly} onValueChange={(v) => { setAnomaly(v); setPage(0); }}>
             <SelectTrigger className="h-9 text-sm"><SelectValue placeholder={t("admin.payments.allAnomalies")} /></SelectTrigger>
             <SelectContent>
-              <SelectItem value="">{t("admin.payments.allAnomalies")}</SelectItem>
+              <SelectItem value="ALL">{t("admin.payments.allAnomalies")}</SelectItem>
               {PAYMENT_ANOMALY_ORDER.map((a) => (
                 <SelectItem key={a} value={a}>{t(`admin.payments.anomaly.${a}`)}</SelectItem>
               ))}

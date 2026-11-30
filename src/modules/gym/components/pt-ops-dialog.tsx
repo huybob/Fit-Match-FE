@@ -22,6 +22,7 @@ import {
 } from "@/shared/components/ui/select";
 import { IconButton } from "@/shared/components/ui/icon-button";
 import { useTranslations } from "next-intl";
+import { PtPerformanceStats } from "./pt-performance-stats";
 
 type Tab = "assignments" | "performance";
 
@@ -154,9 +155,7 @@ function AssignmentsTab({ ptId }: { ptId: number }) {
   );
 }
 
-/** UC-023 (B-17): hiệu suất PT. */
 function PerformanceTab({ ptId }: { ptId: number }) {
-  const t = useTranslations();
   const query = useQuery({
     queryKey: ["gym-pt", ptId, "performance"],
     queryFn: () => gymService.getPtPerformance(ptId),
@@ -165,23 +164,5 @@ function PerformanceTab({ ptId }: { ptId: number }) {
   if (query.isLoading) return <div className="flex justify-center py-8"><Loader2 className="size-5 animate-spin text-muted-foreground" /></div>;
   if (query.isError) return <p className="text-sm text-destructive">{toErrorMessage(query.error)}</p>;
 
-  const p = query.data;
-  const stats = [
-    { label: t("gym.ptOps.rating"), value: p?.averageRating != null ? `${Number(p.averageRating).toFixed(1)} ★ (${p.reviewCount ?? 0})` : t("common.states.none") },
-    { label: t("gym.ptOps.completedSessions"), value: String(p?.completedBookings ?? 0) },
-    { label: t("gym.ptOps.cancelledSessions"), value: String(p?.cancelledBookings ?? 0) },
-    { label: t("gym.ptOps.noShows"), value: String(p?.noShowBookings ?? 0) },
-    { label: t("gym.ptOps.disputes"), value: String(p?.disputes ?? 0) },
-  ];
-
-  return (
-    <div className="grid grid-cols-2 gap-3">
-      {stats.map((s) => (
-        <div key={s.label} className="rounded-xl border border-border p-3">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{s.label}</p>
-          <p className="mt-1 text-lg font-bold text-foreground">{s.value}</p>
-        </div>
-      ))}
-    </div>
-  );
+  return query.data ? <PtPerformanceStats performance={query.data} /> : null;
 }

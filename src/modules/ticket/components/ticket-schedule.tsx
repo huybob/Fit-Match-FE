@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import { useToast } from "@/lib/toast-provider";
 import { useFormatters } from "@/i18n/use-formatters";
+import { useMyReviewedTargets } from "@/modules/review/hooks/use-review";
+import { ReviewCreateDialog, type ReviewTarget } from "@/modules/review/components/review-create-dialog";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
@@ -33,7 +35,7 @@ import {
   usePtSlotGrid,
   useScheduleTicket,
 } from "../hooks/use-ticket";
-import { fromIsoDate, periodRange, plannedDays, todayIso } from "../calendar-date.util";
+import { fromIsoDate, periodRange, plannedDays, todayIso, toIsoDate } from "../calendar-date.util";
 import { CalendarBoard, type CalendarDayContext, type CalendarView } from "./calendar-board";
 import { DayComposer } from "./day-composer";
 import { PtCancellationBanner } from "./pt-cancellation-banner";
@@ -80,10 +82,15 @@ type Mode = "view" | "book";
 export function TicketSchedulePage() {
   const t = useTranslations("ticket.schedule");
   const params = useSearchParams();
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const fmt = useFormatters();
+  const reviewed = useMyReviewedTargets();
 
   const preselected = Number(params.get("ticketId") ?? 0);
+  const linkedDate = params.get("date") ?? "";
+  const dateFromLink = /^\d{4}-\d{2}-\d{2}$/.test(linkedDate)
+    && toIsoDate(fromIsoDate(linkedDate)) === linkedDate ? linkedDate : null;
+  const linkedSessionId = Number(params.get("sessionId"));
   // Nút "Đặt lịch" ở /profile/tickets và bước cuối của luồng mua vé gắn thêm
   // `mode=book`: bấm đúng nút đó là muốn xếp ngày ngay, chứ không phải xem lại
   // lịch cũ. Mọi đường vào khác (menu, gõ URL) đều mở ở chế độ xem.
@@ -95,7 +102,7 @@ export function TicketSchedulePage() {
 
   const [ticketId, setTicketId] = useState(preselected);
   const [view, setView] = useState<CalendarView>("month");
-  const [anchor, setAnchor] = useState(todayIso());
+  const [anchor, setAnchor] = useState(dateFromLink ?? todayIso());
   /*
    * `?ptId=` — khách đi từ nút "Đặt lịch với PT này" ở trang PT, qua popup mua vé
    * rồi tới đây. Lọc sẵn đúng PT đó: đi cả một luồng vì một người mà tới bước
@@ -117,7 +124,14 @@ export function TicketSchedulePage() {
   const [startDate, setStartDate] = useState("");
   const [dayPts, setDayPts] = useState<Record<number, PtGridSelection>>({});
   const [openDay, setOpenDay] = useState<string | null>(null);
-  const [detailDate, setDetailDate] = useState<string | null>(null);
+  const [detailDate, setDetailDate] = useState<string | null>(linkedSessionId > 0 ? dateFromLink : null);
+  const [focusSessionId, setFocusSessionId] = useState(linkedSessionId);
+  const [reviewTarget, setReviewTarget] = useState<ReviewTarget | null>(null);
+
+  function openDetails(date: string, sessionId = 0) {
+    setFocusSessionId(sessionId);
+    setDetailDate(date);
+  }
 
   const schedule = useScheduleTicket();
 
@@ -150,7 +164,7 @@ export function TicketSchedulePage() {
   // Một truy vấn cho cả chi nhánh: vừa dựng được danh sách PT có khung trong kỳ,
   // vừa lọc tại chỗ khi đổi PT mà không phải gọi lại server. Chế độ xem không
   // cần khung rảnh nên cũng không gọi.
-  const { data: cells, isLoading: cellsLoading } = usePtSlotGrid(
+  const { data: rawCells, isLoading: cellsLoading } = usePtSlotGrid(
     ticket?.gymBranchId ?? 0,
     from,
     to,
@@ -161,6 +175,10 @@ export function TicketSchedulePage() {
     // không thì chip giờ ở ô lịch mời những khung mà server sẽ từ chối.
     ticket?.minutesPerDay ?? undefined,
   );
+
+  const cells = useMemo(() => rawCells?.filter((cell) =>
+    !ticket?.singleSlotRequired || cell.slotCount === 1
+  ), [rawCells, ticket?.singleSlotRequired]);
 
   /*
    * Chi nhánh đã đóng cửa thì hôm nay không còn đặt được nữa (luật ở
@@ -274,9 +292,10 @@ export function TicketSchedulePage() {
    */
   const clashDates = useMemo(
     () => [...new Set((sessions ?? [])
-      .filter((session) => session.status !== "CANCELLED_BY_CUSTOMER" && days.includes(session.sessionDate))
+      .filter((session) => session.status === "SCHEDULED"
+        && session.ticketId !== ticket?.id && days.includes(session.sessionDate))
       .map((session) => session.sessionDate))].sort(),
-    [sessions, days],
+    [sessions, days, ticket?.id],
   );
 
   /*
@@ -290,15 +309,17 @@ export function TicketSchedulePage() {
    */
   const clashKey = clashDates.join(",");
   const lastClashKey = useRef("");
+  const clashToast = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (!booking || !clashKey || clashKey === lastClashKey.current) {
-      lastClashKey.current = booking ? clashKey : "";
-      return;
-    }
-    lastClashKey.current = clashKey;
+    const activeKey = booking ? clashKey : "";
+    if (activeKey === lastClashKey.current) return;
+    if (clashToast.current) dismiss(clashToast.current);
+    clashToast.current = undefined;
+    lastClashKey.current = activeKey;
+    if (!activeKey) return;
     const shown = clashDates.slice(0, CLASH_TOAST_MAX_DATES);
     const rest = clashDates.length - shown.length;
-    toast({
+    clashToast.current = toast({
       type: "warning",
       title: t("clashTitle", { count: clashDates.length }),
       description: [
@@ -308,7 +329,7 @@ export function TicketSchedulePage() {
       ].filter(Boolean).join(" · "),
       duration: 7000,
     });
-  }, [booking, clashKey, clashDates, toast, t, fmt]);
+  }, [booking, clashKey, clashDates, dismiss, toast, t, fmt]);
 
   if (isLoading) return <LoadingSkeleton />;
   if (!tickets.length) {
@@ -350,11 +371,14 @@ export function TicketSchedulePage() {
 
   /** Chế độ xem: bấm vào ngày có buổi = mở chi tiết; ngày trống thì không làm gì. */
   function handleViewDayClick(date: string) {
-    if (entriesByDate.has(date)) setDetailDate(date);
+    if (entriesByDate.has(date)) openDetails(date);
   }
 
+  const dayWithoutPt = bookingTicket?.withPt ? days.find((_, index) => !dayPts[index + 1]) : undefined;
+  const needsPtToday = dayWithoutPt === today;
+
   async function submit() {
-    if (!ticket || !startDate) return;
+    if (!ticket || !startDate || needsPtToday) return;
     try {
       const payload =
         ticket.kind === "DAY"
@@ -376,7 +400,8 @@ export function TicketSchedulePage() {
       // Đặt xong là vé hết ngày để xếp -> trả về chế độ xem để khách thấy ngay
       // kết quả vừa đặt thay vì đứng lại trong một form không còn việc gì làm.
       exitBooking();
-      if (!ticket.withPt) setDetailDate(startDate);
+      if (!ticket.withPt) openDetails(startDate);
+      else if (dayWithoutPt) openDetails(dayWithoutPt);
     } catch (error) {
       toast({ type: "error", title: toErrorMessage(error) });
     }
@@ -389,7 +414,8 @@ export function TicketSchedulePage() {
   // đi đâu, nhưng gộp nó vào "buổi đã đặt trong kỳ" thì con số hứa nhiều hơn thực.
   const bookedCount = [...entriesByDate.values()].reduce(
     (total, list) =>
-      total + list.filter(({ session }) => session.status !== "CANCELLED_BY_CUSTOMER").length,
+      total + list.filter(({ session }) =>
+        session.status !== "CANCELLED_BY_CUSTOMER" && session.status !== "CANCELLED_BY_GYM").length,
     0,
   );
 
@@ -417,7 +443,7 @@ export function TicketSchedulePage() {
           // Buổi khách đã huỷ vẫn nằm trên lịch (ngày đó đã tiêu một ngày của
           // vé), nhưng phải NHÌN RA ngay là đã huỷ — cùng một chip xanh thì ô
           // đó nói dối rằng khách vẫn còn buổi tập hôm ấy.
-          const cancelled = session.status === "CANCELLED_BY_CUSTOMER";
+          const cancelled = session.status === "CANCELLED_BY_CUSTOMER" || session.status === "CANCELLED_BY_GYM";
           return (
             <span
               key={session.id}
@@ -428,7 +454,7 @@ export function TicketSchedulePage() {
                   : "bg-primary/15 text-primary",
               )}
               title={
-                [sessionTicket?.ticketTypeName, sessionTicket?.gymBranchName, session.ptName]
+                [session.groupClassName ?? sessionTicket?.ticketTypeName, session.gymBranchName ?? sessionTicket?.gymBranchName, session.ptName]
                   .filter(Boolean)
                   .join(" · ") || undefined
               }
@@ -436,8 +462,8 @@ export function TicketSchedulePage() {
               {cancelled
                 ? t("chipCancelled")
                 : session.ptSlotStart
-                  ? `${session.ptSlotStart.slice(0, 5)}${session.ptName ? ` · ${session.ptName}` : ""}`
-                  : t("chipBooked")}
+                  ? `${session.ptSlotStart.slice(0, 5)}${session.groupClassName || session.ptName ? ` · ${session.groupClassName ?? session.ptName}` : ""}`
+                  : t(sessionTicket?.withPt && session.status === "SCHEDULED" ? "noPtYet" : "chipBooked")}
             </span>
           );
         })}
@@ -480,7 +506,8 @@ export function TicketSchedulePage() {
     // che mất mấy ô bên cạnh và chặn đúng cú bấm khách đang nhắm tới.
     if (!booking && entries.length > 0) {
       return (
-        <SessionHoverCard date={date} entries={entries} onDetail={() => setDetailDate(date)}>
+        <SessionHoverCard date={date} entries={entries} onDetail={() => openDetails(date)}
+          onReview={setReviewTarget} reviewed={reviewed}>
           {content}
         </SessionHoverCard>
       );
@@ -514,7 +541,7 @@ export function TicketSchedulePage() {
         sessionIds={(sessions ?? []).map((session) => session.id)}
         onPickReplacement={(sessionId) => {
           const target = (sessions ?? []).find((session) => session.id === sessionId);
-          if (target) setDetailDate(target.sessionDate);
+          if (target) openDetails(target.sessionDate, target.id);
         }}
       />
 
@@ -694,14 +721,20 @@ export function TicketSchedulePage() {
             </span>
           )}
 
+          {dayWithoutPt && (
+            <Button type="button" variant="outline" onClick={() => setOpenDay(dayWithoutPt)}>
+              {t("choosePtForDate", { date: fmt.date(fromIsoDate(dayWithoutPt)) })}
+            </Button>
+          )}
           <Button
             className="ml-auto"
-            disabled={!startDate || schedule.isPending}
+            disabled={!startDate || schedule.isPending || needsPtToday}
             onClick={submit}
           >
             <CalendarCheck className="mr-2 size-4" />
-            {t("confirm")}
+            {t(dayWithoutPt && !needsPtToday ? "bookDatesChoosePtLater" : "confirm")}
           </Button>
+          {needsPtToday && <p className="w-full text-sm text-muted-foreground">{t("choosePtToday")}</p>}
         </div>
       ) : null}
 
@@ -715,6 +748,7 @@ export function TicketSchedulePage() {
           preferredPtId={Number(activePtFilter) || intendedPtId}
           /* Vé quy định thời lượng buổi thì chỉ mời chọn khung đúng độ dài đó. */
           requiredMinutes={bookingTicket.minutesPerDay}
+          singleSlotRequired={bookingTicket.singleSlotRequired}
           selected={dayPts[dayIndexOf.get(openDay) ?? 1] ?? null}
           onSelect={(sel) =>
             setDayPts((prev) => ({ ...prev, [dayIndexOf.get(openDay) ?? 1]: sel }))
@@ -731,13 +765,16 @@ export function TicketSchedulePage() {
         />
       ) : null}
 
-      {detailDate ? (
+      {detailDate && (entriesByDate.get(detailDate) ?? []).some(({ session }) =>
+        !focusSessionId || session.id === focusSessionId) ? (
         <SessionDetailDialog
           date={detailDate}
-          entries={entriesByDate.get(detailDate) ?? []}
+          entries={(entriesByDate.get(detailDate) ?? []).filter(({ session }) =>
+            !focusSessionId || session.id === focusSessionId)}
           onClose={() => setDetailDate(null)}
         />
       ) : null}
+      {reviewTarget && <ReviewCreateDialog target={reviewTarget} onClose={() => setReviewTarget(null)} />}
     </div>
   );
 }
