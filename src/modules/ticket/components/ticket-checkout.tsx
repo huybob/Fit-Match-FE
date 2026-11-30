@@ -1,19 +1,22 @@
 "use client";
 
-import { useMemo, useState, type ComponentProps } from "react";
+import { useMemo, useRef, useState, type ComponentProps } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useTranslations } from "next-intl";
 import { CheckCircle2, Loader2, QrCode } from "lucide-react";
 import { formatCurrency } from "@/utils/format.util";
 import { useFormatters } from "@/i18n/use-formatters";
 import { useToast } from "@/lib/toast-provider";
-import { toErrorMessage } from "@/shared/utils/error.util";
+import { getErrorStatus, toErrorMessage } from "@/shared/utils/error.util";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
 import { Dialog as BaseDialog } from "@/shared/components/ui/dialog";
 import { useLoyaltyBalance } from "@/modules/loyalty/hooks/use-loyalty";
+import { useWallet } from "@/modules/wallet/hooks/use-wallet";
+import { RadioGroup, RadioGroupItem } from "@/shared/components/ui/radio-group";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/components/ui/select";
 import { useQuery } from "@tanstack/react-query";
 import { marketplaceService } from "@/services/marketplace.service";
 import {
@@ -22,6 +25,7 @@ import {
   usePtSlotGrid,
   usePurchaseTicket,
   useTicketPayment,
+  useTicketDetail,
   useTicketQuote,
 } from "../hooks/use-ticket";
 import { addDays, todayIso } from "../calendar-date.util";
@@ -96,7 +100,7 @@ export function TicketCheckoutPage() {
   const pendingTicketId = Number(params.get("ticketId") ?? 0);
   // Vào từ nút "Đặt lịch với PT này" ở trang PT: ý định tập cùng PT đã rõ, bật
   // sẵn để khách không phải tự tìm công tắc. Vé chọn ra không có phụ phí PT thì
-  // selectType() tắt lại — cờ này chỉ là giá trị khởi tạo.
+  // selectTicketType() tắt lại — cờ này chỉ là giá trị khởi tạo.
   const wantsPt = params.get("withPt") === "1";
   /*
    * `?ptId=` — khách đến từ trang của MỘT PT cụ thể. Vé vẫn là vé của chi nhánh
@@ -116,6 +120,10 @@ export function TicketCheckoutPage() {
   const [useLoyaltyPoints, setUseLoyaltyPoints] = useState(false);
   const [purchasedTicketId, setPurchasedTicketId] = useState<number | null>(null);
   const [stepIndex, setStepIndex] = useState(0);
+  const [payWithWallet, setPayWithWallet] = useState(false);
+  const [retryWallet, setRetryWallet] = useState(false);
+  const walletAttempt = useRef<{ signature: string; key: string } | null>(null);
+  const submitting = useRef(false);
 
   /*
    * Chi nhánh của gym — chỉ tải khi vào bằng ?gymId=. Dùng endpoint công khai
@@ -150,6 +158,7 @@ export function TicketCheckoutPage() {
   const branchId = pickedBranchId || onlyBranchId;
 
   const { data: types, isLoading: typesLoading } = useBranchTicketTypes(branchId);
+  const { data: originalTypes } = useBranchTicketTypes(preselectedTypeId ? preselectedBranchId : 0);
   const { data: branchServices = [] } = useBranchServices(branchId);
   // Tỷ lệ quy đổi điểm (bao nhiêu đồng = 1 điểm, 1 điểm giảm bao nhiêu) để bước
   // "Ưu đãi" nói được giá trị của số dư. Trang này đã bị AuthGuard giới hạn
@@ -157,10 +166,14 @@ export function TicketCheckoutPage() {
   const { data: loyalty } = useLoyaltyBalance();
 
   const selectedType = types?.find((type) => type.id === ticketTypeId);
+  const originalType = originalTypes?.find((type) => type.id === ticketTypeId);
+  const purchasableBranches = (selectedType?.branches ?? originalType?.branches ?? branchChoices)
+    .filter((branch) => branch.id && (!ptBranchIds?.length || ptBranchIds.includes(branch.id)));
+  const currentBranchName = purchasableBranches.find((branch) => branch.id === branchId)?.name;
   /*
    * Vé không có phụ phí PT thì "tập cùng PT" không tồn tại: bước đó bị ẩn khỏi
    * wizard nên khách không thể tắt, mà BE lại lưu withPt=true với phụ phí null —
-   * vé ghi "có PT" nhưng gym không thu đồng nào. selectType() đã tắt hộ khi khách
+   * vé ghi "có PT" nhưng gym không thu đồng nào. selectTicketType() đã tắt hộ khi khách
    * tự chọn vé; chốt thêm ở đây vì ?withPt=1 có thể đi kèm ?ticketTypeId= sẵn.
    */
   const withPtEffective = withPt && Boolean(selectedType?.ptSurchargePerDay);
@@ -195,26 +208,33 @@ export function TicketCheckoutPage() {
 
   const quotePayload = useMemo<TicketQuoteRequest | null>(
     () =>
-      branchId && ticketTypeId
+      branchId && selectedType
         ? {
             branchId,
-            ticketTypeId,
+            ticketTypeId: selectedType.id,
             withPt: withPtEffective,
             voucherCode: appliedVoucher || undefined,
             useLoyaltyPoints,
             serviceIds: serviceIds.length ? serviceIds : undefined,
           }
         : null,
-    [branchId, ticketTypeId, withPtEffective, appliedVoucher, useLoyaltyPoints, serviceIds],
+    [branchId, selectedType, withPtEffective, appliedVoucher, useLoyaltyPoints, serviceIds],
   );
 
-  const { data: quote, isFetching: quoting } = useTicketQuote(quotePayload);
+  const { data: quote, isFetching: quoting, isError: quoteFailed, refetch: retryQuote } = useTicketQuote(quotePayload);
   const purchase = usePurchaseTicket();
 
   const steps = useWizardSteps(selectedType, branchServices);
   // Bỏ bước giữa chừng (vd đổi sang vé không có PT) làm chỉ số hiện tại vượt
   // mảng — kẹp lại thay vì để render ra bước undefined.
   const currentStep = steps[Math.min(stepIndex, steps.length - 1)];
+  const payable = quote?.payableAmount ?? 0;
+  const wallet = useWallet("CUSTOMER", currentStep === "confirm" && payable > 0);
+  const walletBalance = wallet.data?.availableBalance;
+  const walletSignature = JSON.stringify([quotePayload, payable]);
+  const retrySameWalletPayment = retryWallet && walletAttempt.current?.signature === walletSignature;
+  const walletEligible = walletBalance != null && walletBalance >= payable;
+  const walletSelected = payable > 0 && payWithWallet;
 
   /** Vé cần chuyển khoản: vừa mua xong, hoặc mở lại từ "Vé của tôi". */
   const payingTicketId = purchasedTicketId ?? (pendingTicketId > 0 ? pendingTicketId : null);
@@ -296,13 +316,22 @@ export function TicketCheckoutPage() {
     );
   }
 
-  async function handlePurchase() {
-    if (!quotePayload) return;
+  async function submitTicketPurchase() {
+    if (!quotePayload || !quote || quoteFailed || submitting.current) return;
+    if (walletSelected && !walletEligible && !retrySameWalletPayment) return;
+    submitting.current = true;
     try {
-      const result = await purchase.mutateAsync(quotePayload);
+      let payload = quotePayload;
+      if (walletSelected) {
+        if (walletAttempt.current?.signature !== walletSignature) {
+          walletAttempt.current = { signature: walletSignature, key: crypto.randomUUID() };
+        }
+        payload = { ...quotePayload, walletPaymentKey: walletAttempt.current.key, expectedWalletAmount: payable };
+      }
+      const result = await purchase.mutateAsync(payload);
       // Câu 14: điểm/voucher phủ hết -> vé ACTIVE ngay, bỏ qua bước QR.
       if (!result.paymentOrder) {
-        toast({ type: "success", title: t("activatedImmediately") });
+        toast({ type: "success", title: t(walletSelected ? "walletPaid" : "activatedImmediately") });
         // mode=book: vé vừa kích hoạt thì việc tiếp theo là chọn ngày, mở thẳng
         // chế độ đặt lịch thay vì để khách bấm thêm một nút nữa.
         router.push(scheduleHref(result.ticket.id, withPtEffective ? intendedPtId : 0));
@@ -310,7 +339,19 @@ export function TicketCheckoutPage() {
       }
       setPurchasedTicketId(result.ticket.id);
     } catch (error) {
+      if (walletSelected) {
+        const status = getErrorStatus(error);
+        const canRetry = status == null || status >= 500;
+        setRetryWallet(canRetry);
+        if (!canRetry) {
+          walletAttempt.current = null;
+          void wallet.refetch();
+          void retryQuote();
+        }
+      }
       toast({ type: "error", title: toErrorMessage(error) });
+    } finally {
+      submitting.current = false;
     }
   }
 
@@ -320,14 +361,37 @@ export function TicketCheckoutPage() {
     );
   }
 
-  function selectType(type: TicketType) {
+  function selectTicketType(type: TicketType) {
     setTicketTypeId(type.id);
     // Vé mới không có phụ phí PT thì lựa chọn PT cũ không còn nghĩa gì.
     if (!type.ptSurchargePerDay) setWithPt(false);
   }
 
+  function changeBranch(value: string) {
+    setPickedBranchId(Number(value));
+    setServiceIds([]);
+    setStepIndex(0);
+    setRetryWallet(false);
+    walletAttempt.current = null;
+  }
+
   return (
     <Dialog open title={t("title")} onClose={() => router.back()}>
+      {purchasableBranches.length > 1 ? (
+        <div className="mb-4 space-y-1.5">
+          <label htmlFor="checkout-branch" className="text-sm font-semibold">{t("branch")}</label>
+          <Select value={String(branchId)} onValueChange={changeBranch} disabled={purchase.isPending || retrySameWalletPayment}>
+            <SelectTrigger id="checkout-branch" className="w-full"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {purchasableBranches.map((branch) => (
+                <SelectItem key={branch.id} value={String(branch.id)}>{branch.name}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      ) : currentBranchName ? (
+        <p className="mb-4 text-sm text-muted-foreground">{t("atBranch", { name: currentBranchName })}</p>
+      ) : null}
       <StepIndicator steps={steps} current={currentStep} />
 
       {/*
@@ -346,7 +410,7 @@ export function TicketCheckoutPage() {
       ) : null}
 
       {currentStep === "type" && (
-        <TypeStep types={types} value={ticketTypeId} onChange={selectType} />
+        <TypeStep types={types} value={ticketTypeId} onChange={selectTicketType} />
       )}
 
       {currentStep === "pt" && selectedType && (
@@ -365,7 +429,15 @@ export function TicketCheckoutPage() {
         <PromoStep
           voucherInput={voucherInput}
           onVoucherInput={setVoucherInput}
-          onApplyVoucher={() => setAppliedVoucher(voucherInput.trim())}
+          onApplyVoucher={() => {
+            const code = voucherInput.trim();
+            if (code === appliedVoucher) void retryQuote();
+            else setAppliedVoucher(code);
+          }}
+          onRemoveVoucher={() => { setVoucherInput(""); setAppliedVoucher(""); }}
+          appliedVoucher={appliedVoucher}
+          quoting={quoting}
+          quoteFailed={quoteFailed}
           quote={quote}
           useLoyaltyPoints={useLoyaltyPoints}
           onUseLoyaltyPoints={setUseLoyaltyPoints}
@@ -373,18 +445,47 @@ export function TicketCheckoutPage() {
         />
       )}
 
-      {currentStep === "confirm" && <ConfirmStep quote={quote} loyalty={loyalty} />}
+      {currentStep === "confirm" && (
+        <div className="space-y-4">
+          <ConfirmStep quote={quote} loyalty={loyalty} />
+          {payable > 0 && (
+            <fieldset className="space-y-2">
+              <legend className="text-sm font-semibold">{t("paymentMethod")}</legend>
+              <RadioGroup value={payWithWallet ? "wallet" : "bank"} onValueChange={(value) => setPayWithWallet(value === "wallet")}>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border p-3 text-sm">
+                  <RadioGroupItem value="bank" /> {t("payByBank")}
+                </label>
+                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border p-3 text-sm">
+                  <RadioGroupItem value="wallet" disabled={!walletEligible && !retrySameWalletPayment} />
+                  <span className="space-y-1">
+                    <span className="block font-medium">{t("payByWallet")}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {wallet.isError ? t("walletUnavailable") : walletBalance == null ? t("walletLoading")
+                        : t("walletBalance", { amount: formatCurrency(walletBalance) })}
+                    </span>
+                    {walletBalance != null && !walletEligible && !retrySameWalletPayment && (
+                      <span className="block text-xs text-muted-foreground">{t("walletInsufficient")}</span>
+                    )}
+                  </span>
+                </label>
+              </RadioGroup>
+            </fieldset>
+          )}
+        </div>
+      )}
 
       <WizardFooter
         isFirst={stepIndex === 0}
         isLast={currentStep === "confirm"}
         // Chưa chọn vé thì chưa có báo giá, mà không có báo giá thì không được
         // đi tiếp: mọi bước sau đều hiển thị tiền do BE chốt.
-        canGoNext={currentStep === "type" ? ticketTypeId > 0 : Boolean(quote)}
+        canGoNext={currentStep === "type" ? Boolean(selectedType)
+          : Boolean(quote) && (currentStep !== "confirm" || (!quoteFailed && (!walletSelected || walletEligible || retrySameWalletPayment)))}
         busy={quoting || purchase.isPending}
+        submitLabel={walletSelected ? t("walletPayAmount", { amount: formatCurrency(payable) }) : undefined}
         onBack={() => setStepIndex((i) => Math.max(0, i - 1))}
         onNext={() => setStepIndex((i) => Math.min(steps.length - 1, i + 1))}
-        onSubmit={handlePurchase}
+        onSubmit={submitTicketPurchase}
       />
     </Dialog>
   );
@@ -410,8 +511,10 @@ function TicketPaymentPanel({ ticketId, ptId = 0 }: { ticketId: number; ptId?: n
   const router = useRouter();
   const fmt = useFormatters();
   const { data: order, isLoading } = useTicketPayment(ticketId);
+  const { data: ticket, isLoading: loadingTicket } = useTicketDetail(ticketId);
+  const classes = useTranslations("groupClasses");
 
-  if (isLoading) return <LoadingSkeleton />;
+  if (isLoading || loadingTicket) return <LoadingSkeleton />;
   if (!order) return <EmptyState title={t("noPaymentOrder")} description={t("pollingHint")} />;
 
   if (order.status === "PAID") {
@@ -421,12 +524,12 @@ function TicketPaymentPanel({ ticketId, ptId = 0 }: { ticketId: number; ptId?: n
           <CheckCircle2 className="size-3.5" />
           {t("paid")}
         </Badge>
-        <p>{t("paidHint")}</p>
+        <p>{ticket?.groupClassId ? classes("paid") : t("paidHint")}</p>
         <Button
           className="w-full"
-          onClick={() => router.push(scheduleHref(ticketId, ptId))}
+          onClick={() => router.push(ticket?.groupClassId ? "/schedule" : scheduleHref(ticketId, ptId))}
         >
-          {t("goSchedule")}
+          {ticket?.groupClassId ? classes("viewSchedule") : t("goSchedule")}
         </Button>
       </div>
     );

@@ -238,6 +238,10 @@ export function PromoStep({
   voucherInput,
   onVoucherInput,
   onApplyVoucher,
+  onRemoveVoucher,
+  appliedVoucher,
+  quoting,
+  quoteFailed,
   quote,
   useLoyaltyPoints,
   onUseLoyaltyPoints,
@@ -246,6 +250,10 @@ export function PromoStep({
   voucherInput: string;
   onVoucherInput: (v: string) => void;
   onApplyVoucher: () => void;
+  onRemoveVoucher: () => void;
+  appliedVoucher: string;
+  quoting: boolean;
+  quoteFailed: boolean;
   quote?: TicketQuote;
   useLoyaltyPoints: boolean;
   onUseLoyaltyPoints: (next: boolean) => void;
@@ -263,22 +271,36 @@ export function PromoStep({
   return (
     <div className="space-y-4 rounded-xl border p-4">
       <div className="space-y-2">
-        <label className="text-sm font-semibold">{t("ticket.checkout.voucher")}</label>
+        <label htmlFor="purchase-voucher" className="text-sm font-semibold">{t("ticket.checkout.voucher")}</label>
         <div className="flex gap-2">
           <Input
+            id="purchase-voucher"
             className="min-w-0 flex-1"
             value={voucherInput}
             onChange={(event) => onVoucherInput(event.target.value)}
             placeholder={t("ticket.checkout.voucherPlaceholder")}
           />
-          <Button type="button" variant="outline" className="shrink-0" onClick={onApplyVoucher}>
+          <Button type="button" variant="outline" className="shrink-0" onClick={onApplyVoucher}
+            disabled={quoting || !voucherInput.trim()}>
             {t("ticket.checkout.applyVoucher")}
           </Button>
         </div>
-        {/* Mã sai KHÔNG chặn xem giá — chỉ giải thích ngay dưới ô nhập. */}
-        {quote?.voucherMessage ? (
-          <p className="text-sm text-warning">{quote.voucherMessage}</p>
-        ) : null}
+        {appliedVoucher && (
+          <div className="flex flex-wrap items-center gap-x-3">
+            <p role="status" className={quoteFailed || quote?.voucherMessage ? "text-sm text-destructive" : "text-sm text-foreground"}>
+              {quoting ? t("ticket.checkout.voucherChecking", { code: appliedVoucher })
+                : quoteFailed ? t("ticket.checkout.voucherUnavailable")
+                : quote?.voucherMessage ? quote.voucherMessage
+                : quote && quote.voucherDiscount > 0 ? t("ticket.checkout.voucherAccepted", {
+                    code: quote.voucherCode ?? appliedVoucher,
+                    amount: formatCurrency(quote.voucherDiscount),
+                  }) : t("ticket.checkout.voucherNotApplied")}
+            </p>
+            {!quoting && <Button type="button" variant="link" size="inline" onClick={onRemoveVoucher}>
+              {t("ticket.checkout.voucherRemove")}
+            </Button>}
+          </div>
+        )}
       </div>
 
       {/* Khối điểm thưởng hiện KỂ CẢ khi số dư bằng 0: trước đây nó ẩn hẳn nên
@@ -465,6 +487,7 @@ export function WizardFooter({
   isLast,
   canGoNext,
   busy,
+  submitLabel,
   onBack,
   onNext,
   onSubmit,
@@ -473,6 +496,7 @@ export function WizardFooter({
   isLast: boolean;
   canGoNext: boolean;
   busy: boolean;
+  submitLabel?: string;
   onBack: () => void;
   onNext: () => void;
   onSubmit: () => void;
@@ -493,7 +517,7 @@ export function WizardFooter({
       {isLast ? (
         <Button onClick={onSubmit} disabled={!canGoNext || busy} className="gap-2">
           {busy ? <Loader2 className="size-4 animate-spin" /> : <TicketIcon className="size-4" />}
-          {t("ticket.checkout.buy")}
+          {submitLabel ?? t("ticket.checkout.buy")}
         </Button>
       ) : (
         <Button onClick={onNext} disabled={!canGoNext || busy} className="gap-1">

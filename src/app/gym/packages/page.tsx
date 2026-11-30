@@ -22,6 +22,7 @@ import { NumberInput } from "@/shared/components/ui/number-input";
 import { MultiSelect } from "@/shared/components/ui/multi-select";
 import { Dialog } from "@/shared/components/ui/dialog";
 import { ListState } from "@/shared/components/common/list-state";
+import { GroupClassCalendar, GroupClassForm } from "@/modules/ticket/components/group-classes";
 import {
   Select,
   SelectContent,
@@ -35,6 +36,8 @@ import {
 } from "@/modules/gym/components/catalog-controls";
 
 const QUERY_KEY = ["gym-ticket-types"];
+// Includes the purchase date and the last day of the 3650-day validity window.
+const MAX_PACKAGE_DAYS = 3651;
 
 /** Vé ARCHIVED là trạng thái cuối: BE trả 409 cho mọi thao tác sửa/đổi trạng thái. */
 const isArchived = (type: TicketType) => type.status === "ARCHIVED";
@@ -45,6 +48,8 @@ export default function GymPackagesPage() {
   const qc = useQueryClient();
 
   const [formOpen, setFormOpen] = useState(false);
+  const [filter, setFilter] = useState<TicketKind | "GROUP">("DAY");
+  const [groupFormOpen, setGroupFormOpen] = useState(false);
   const [editing, setEditing] = useState<TicketType | null>(null);
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -63,6 +68,7 @@ export default function GymPackagesPage() {
 
   const typesQuery = useQuery({ queryKey: QUERY_KEY, queryFn: ticketService.listTicketTypes });
   const types = typesQuery.data ?? [];
+  const visibleTypes = types.filter((type) => type.kind === filter);
   const pricingQuery = useQuery({
     queryKey: ["gym-pricing-limits"],
     queryFn: ticketService.getPricingLimits,
@@ -141,8 +147,8 @@ export default function GymPackagesPage() {
     setEditing(null);
     setName("");
     setDescription("");
-    setKind("PACKAGE");
-    setDayCount(10);
+    setKind(filter === "DAY" ? "DAY" : "PACKAGE");
+    setDayCount(filter === "DAY" ? 1 : 10);
     setMinutesPerDay(null);
     setPrice(null);
     setPtSurcharge(null);
@@ -185,8 +191,8 @@ export default function GymPackagesPage() {
       return t("gym.packages.priceOverLimit", { max: formatCurrency(pricingLimits.maxTicketPrice) });
     if (ptSurcharge != null && ptSurcharge > pricingLimits.maxPtSurchargePerDay)
       return t("gym.packages.ptOverLimit", { max: formatCurrency(pricingLimits.maxPtSurchargePerDay) });
-    if (kind === "PACKAGE" && (dayCount == null || dayCount < 2))
-      return t("gym.packages.dayCountInvalid");
+    if (kind === "PACKAGE" && (dayCount == null || dayCount < 2 || dayCount > MAX_PACKAGE_DAYS))
+      return t("gym.packages.dayCountInvalid", { max: MAX_PACKAGE_DAYS });
     if (minutesPerDay != null && (minutesPerDay < 15 || minutesPerDay > 480))
       return t("gym.packages.minutesInvalid");
     if (branchIds.length === 0) return t("gym.packages.branchRequired");
@@ -205,17 +211,17 @@ export default function GymPackagesPage() {
   return (
     <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
       <div className="flex-1 overflow-y-auto p-6">
-        <div className="flex items-start justify-between mb-6">
+        <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold text-foreground">{t("gym.packages.title")}</h1>
             <p className="text-sm text-muted-foreground mt-1">{t("gym.packages.subtitle")}</p>
           </div>
           <Button
-            onClick={openCreate}
+            onClick={filter === "GROUP" ? () => setGroupFormOpen(true) : openCreate}
             disabled={branchOptions.length === 0}
             className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground"
           >
-            <Plus className="size-4" /> {t("gym.packages.addNew")}
+            <Plus className="size-4" /> {t(filter === "GROUP" ? "groupClasses.createTicket" : "gym.packages.addNew")}
           </Button>
         </div>
 
@@ -227,15 +233,26 @@ export default function GymPackagesPage() {
           </div>
         )}
 
-        <ListState
+        <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label={t("gym.packages.kindLabel")}>
+          {(["DAY", "PACKAGE", "GROUP"] as const).map((value) => (
+            <Button type="button" key={value} variant={value === filter ? "default" : "outline"}
+              aria-pressed={value === filter} className="min-h-11" onClick={() => setFilter(value)}>
+              {t(value === "GROUP" ? "groupClasses.ticketFilter" : value === "DAY" ? "gym.packages.kindDay" : "groupClasses.monthlyFilter")}
+            </Button>
+          ))}
+        </div>
+
+        {filter === "GROUP" ? (
+          <GroupClassCalendar provider="gym" catalog />
+        ) : <ListState
           query={typesQuery}
-          isEmpty={types.length === 0}
+          isEmpty={visibleTypes.length === 0}
           emptyIcon={Package}
           emptyTitle={t("gym.packages.title")}
           emptyDescription={t("gym.packages.empty")}
         >
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-            {types.map((type) => (
+            {visibleTypes.map((type) => (
               <div
                 key={type.id}
                 className="bg-card rounded-2xl border border-border shadow-sm flex flex-col p-5"
@@ -319,8 +336,13 @@ export default function GymPackagesPage() {
               </div>
             ))}
           </div>
-        </ListState>
+        </ListState>}
       </div>
+
+      {groupFormOpen && (
+        <GroupClassForm branchId={branchOptions.length === 1 ? Number(branchOptions[0].value) : undefined}
+          onClose={() => setGroupFormOpen(false)} />
+      )}
 
       {/* Tạo / sửa loại vé */}
       <Dialog

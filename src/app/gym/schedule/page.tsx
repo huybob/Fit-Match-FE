@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useTranslations } from "next-intl";
 import { useQuery } from "@tanstack/react-query";
 import { gymService } from "@/services/gym.service";
@@ -8,6 +9,7 @@ import { LeavePolicyCard } from "@/modules/gym/components/leave-policy-card";
 import { LeaveRequestReview } from "@/modules/gym/components/leave-request-review";
 import { ShiftManager } from "@/modules/gym/components/shift-manager";
 import { ShiftRoster } from "@/modules/gym/components/shift-roster";
+import { Button } from "@/shared/components/ui/button";
 import {
   Select,
   SelectContent,
@@ -32,12 +34,12 @@ export default function GymSchedulePage() {
 
   const { data: branches } = useQuery({
     queryKey: ["gym-branches", "for-schedule"],
-    queryFn: () => gymService.listOwnBranches(),
+    queryFn: async () => (await gymService.listOwnBranches()).filter((branch) => branch.active !== false),
   });
 
   useEffect(() => {
-    if (!branchId && branches && branches.length > 0) {
-      setBranchId(String(branches[0].id));
+    if (branches && !branches.some((branch) => String(branch.id) === branchId)) {
+      setBranchId(branches.length > 0 ? String(branches[0].id) : "");
     }
   }, [branches, branchId]);
 
@@ -51,18 +53,25 @@ export default function GymSchedulePage() {
             <h1 className="text-2xl font-semibold">{t("title")}</h1>
             <p className="text-sm text-muted-foreground">{t("subtitle")}</p>
           </div>
-          <Select value={branchId} onValueChange={setBranchId}>
-            <SelectTrigger className="w-64">
-              <SelectValue placeholder={t("pickBranch")} />
-            </SelectTrigger>
-            <SelectContent>
-              {(branches ?? []).map((branch) => (
-                <SelectItem key={branch.id} value={String(branch.id)}>
-                  {branch.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={branchId} onValueChange={setBranchId}>
+              <SelectTrigger className="w-64 max-w-full">
+                <SelectValue placeholder={t("pickBranch")} />
+              </SelectTrigger>
+              <SelectContent>
+                {(branches ?? []).map((branch) => (
+                  <SelectItem key={branch.id} value={String(branch.id)}>
+                    {branch.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {selected > 0 && (
+              <Button asChild variant="outline">
+                <Link href={`/gym/calendar?branchId=${selected}`}>{t("trainerAttendance")}</Link>
+              </Button>
+            )}
+          </div>
         </div>
 
         {selected === 0 ? (

@@ -4,18 +4,19 @@ const ticketName = "Gói tập toàn diện 30 ngày kết hợp huấn luyện 
 const serviceName = "Phục hồi thể lực và xông hơi sau mỗi buổi tập cùng chuyên gia";
 
 async function mockCheckout(page: Page) {
-  await page.context().addCookies([{ name: "fitmatch.locale", value: "vi", url: test.info().project.use.baseURL! }]);
-  await page.addInitScript(() => {
-    localStorage.setItem("fitmatch.auth.tokens", JSON.stringify({
-      accessToken: "layout-test", refreshToken: "layout-test", expiresAt: Date.now() + 3_600_000,
-    }));
-    localStorage.setItem("fitmatch.theme", "light");
-  });
+  const url = test.info().project.use.baseURL!;
+  await page.context().addCookies([
+    { name: "fitmatch.locale", value: "vi", url },
+    { name: "fitmatch.session", value: "1", url },
+  ]);
+  await page.addInitScript(() => localStorage.setItem("fitmatch.theme", "light"));
   await page.route("**/api/**", async (route) => {
     const pathname = new URL(route.request().url()).pathname;
     const services = [{ id: 2, name: serviceName, price: 1_500_000, description: "Dịch vụ bổ sung cho toàn bộ gói tập tại phòng gym." }];
     let data: unknown = [];
-    if (pathname.endsWith("/user/profile")) {
+    if (pathname.endsWith("/auth/refresh")) {
+      data = { accessToken: "layout-test", expiresIn: 3_600_000 };
+    } else if (pathname.endsWith("/user/profile")) {
       data = { id: 1, username: "layout-test", fullName: "Khách hàng", role: "ROLE_CUSTOMER", emailVerified: true };
     } else if (pathname.endsWith("/ticket-types")) {
       data = [{ id: 1, name: ticketName, kind: "PACKAGE", dayCount: 30, minutesPerDay: 90,

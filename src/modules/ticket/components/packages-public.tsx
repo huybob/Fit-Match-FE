@@ -3,10 +3,13 @@
 import Link from "next/link";
 import { FormEvent, useMemo, useRef, useState } from "react";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { isSampleListing } from "@/modules/review/components/sample-feedback";
 import { useTranslations } from "next-intl";
+import { useFormatters } from "@/i18n/use-formatters";
 import { Building2, CalendarDays, MapPin, Sparkles } from "lucide-react";
 import { SiteLayout } from "@/modules/layout/site-layout";
 import { ticketService } from "@/services/ticket.service";
+import { groupClassService, type GroupClass } from "@/services/group-class.service";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
 import {
@@ -36,6 +39,8 @@ import {
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { formatCurrency } from "@/utils/format.util";
 import type { MarketplaceTicketType } from "@/types/Ticket";
+import { fromIsoDate } from "../calendar-date.util";
+import { GroupSeatBooking } from "./group-classes";
 
 /** Bội của 6 để hàng cuối không lẻ ở cả lưới 2 lẫn 3 cột. */
 const PAGE_SIZE_OPTIONS = [12, 24, 48];
@@ -59,14 +64,7 @@ const SORT_OPTIONS = [
 /**
  * Trang duyệt VÉ đang bán trên toàn sàn.
  *
- * Mặc định hiện CẢ vé ngày lẫn vé gói. Trước đây trang khoá cứng
- * `kind=PACKAGE`, nên vé ngày do phòng gym tạo không xuất hiện ở bất kỳ đâu
- * ngoài trang chi tiết của chính gym đó — khách duyệt toàn sàn không có cách
- * nào thấy chúng, và gym thì tưởng vé mình tạo bị mất.
- *
- * Lọc/sắp xếp/phân trang chạy ở BE trên TOÀN tập. Bản cũ gộp ở client bằng cách
- * quét 100 gym đầu tiên rồi gọi catalog từng gym, nên kết quả luôn là một phần
- * sàn và trang phải hiện cảnh báo "mới quét N gym" — nay không còn.
+ * Vé ngày, vé gói và lớp nhóm dùng chung bộ lọc, sắp xếp và phân trang.
  */
 export function PackagesPublicPage() {
   const t = useTranslations();
@@ -76,9 +74,9 @@ export function PackagesPublicPage() {
   const [appliedKeyword, setAppliedKeyword] = useState("");
   const [city, setCity] = useState("all");
   const [district, setDistrict] = useState("all");
+  const [branch, setBranch] = useState("all");
   const [priceFilter, setPriceFilter] = useState<PriceRangeValue>("all");
-  /** "all" = cả vé ngày lẫn vé gói; Select không nhận value rỗng nên dùng chuỗi. */
-  const [kind, setKind] = useState<"all" | "DAY" | "PACKAGE">("all");
+  const [kind, setKind] = useState<"all" | "DAY" | "PACKAGE" | "GROUP">("all");
   const [sort, setSort] = useState<string>(SORT_OPTIONS[0].value);
   const [page, setPage] = useState(0);
   const [pageSize, setPageSize] = useState(PAGE_SIZE_OPTIONS[0]);
@@ -91,7 +89,8 @@ export function PackagesPublicPage() {
    * trong render và TRƯỚC useQuery; làm ở effect thì React đã kịp bắn request
    * cho cặp "bộ lọc mới + trang cũ" rồi mới bắn tiếp request trang đầu.
    */
-  const filterKey = JSON.stringify([appliedKeyword, city, district, priceFilter, kind, sort, pageSize]);
+  const selectedBranch = kind === "GROUP" && branch !== "all" ? Number(branch) : undefined;
+  const filterKey = JSON.stringify([appliedKeyword, city, district, selectedBranch, priceFilter, kind, sort, pageSize]);
   const [lastFilterKey, setLastFilterKey] = useState(filterKey);
   if (filterKey !== lastFilterKey) {
     setLastFilterKey(filterKey);
@@ -106,6 +105,7 @@ export function PackagesPublicPage() {
         keyword: appliedKeyword || undefined,
         city: city === "all" ? undefined : city,
         district: district === "all" ? undefined : district,
+        branchId: selectedBranch,
         minPrice: minPriceParam(priceRange),
         maxPrice: maxPriceParam(priceRange),
         page,
@@ -116,6 +116,15 @@ export function PackagesPublicPage() {
     placeholderData: keepPreviousData,
   });
 
+  const groupBranches = useQuery({
+    queryKey: ["marketplace", "group-catalog-branches", city, district],
+    queryFn: () => groupClassService.catalogBranches({
+      city: city === "all" ? undefined : city,
+      district: district === "all" ? undefined : district,
+    }),
+    enabled: kind === "GROUP",
+  });
+
   const items = query.data?.content ?? [];
   const total = query.data?.totalElements ?? 0;
   const totalPages = query.data?.totalPages ?? 1;
@@ -123,7 +132,7 @@ export function PackagesPublicPage() {
 
   function apply(event?: FormEvent) {
     event?.preventDefault();
-    setAppliedKeyword(keyword);
+    setAppliedKeyword(keyword.trim());
   }
 
   function clearAll() {
@@ -131,6 +140,7 @@ export function PackagesPublicPage() {
     setAppliedKeyword("");
     setCity("all");
     setDistrict("all");
+    setBranch("all");
     setKind("all");
     setPriceFilter("all");
     setSort(SORT_OPTIONS[0].value);
@@ -181,6 +191,7 @@ export function PackagesPublicPage() {
                   onValueChange={(v) => {
                     setCity(v);
                     setDistrict("all");
+                    setBranch("all");
                   }}
                 >
                   <SelectTrigger className="h-10 w-full">
@@ -201,7 +212,10 @@ export function PackagesPublicPage() {
                 <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
                   {t("marketplace.district")}
                 </p>
-                <Select value={district} onValueChange={setDistrict} disabled={city === "all"}>
+                <Select value={district} onValueChange={(value) => {
+                  setDistrict(value);
+                  setBranch("all");
+                }} disabled={city === "all"}>
                   <SelectTrigger className="h-10 w-full">
                     <SelectValue
                       placeholder={city === "all" ? t("marketplace.pickCityFirst") : undefined}
@@ -217,6 +231,28 @@ export function PackagesPublicPage() {
                   </SelectContent>
                 </Select>
               </div>
+
+              {kind === "GROUP" && (
+                <div className="mt-4 space-y-1.5">
+                  <label htmlFor="catalog-group-branch" className="text-xs font-semibold text-muted-foreground">
+                    {t("ticket.checkout.branch")}
+                  </label>
+                  <Select value={branch} onValueChange={setBranch} disabled={groupBranches.isPending}>
+                    <SelectTrigger id="catalog-group-branch" className="h-10 w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">{t("marketplace.allBranches")}</SelectItem>
+                      {groupBranches.data?.map(({ id, name, gymName }) => (
+                        <SelectItem key={id} value={String(id)}>{name} · {gymName}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {groupBranches.isError && (
+                    <Button type="button" variant="link" size="inline" onClick={() => groupBranches.refetch()}>
+                      {t("common.actions.retry")}
+                    </Button>
+                  )}
+                </div>
+              )}
 
               <div className="mt-4">
                 <p className="mb-1.5 text-xs font-semibold text-muted-foreground">
@@ -237,7 +273,6 @@ export function PackagesPublicPage() {
                     ))}
                   </SelectContent>
                 </Select>
-                {/* Lọc theo giá NIÊM YẾT; chọn PT sẽ cộng thêm phụ phí. */}
                 <p className="mt-1.5 text-[11px] leading-4 text-muted-foreground">
                   {t("packages.priceFilterHint")}
                 </p>
@@ -258,13 +293,14 @@ export function PackagesPublicPage() {
                 </p>
               </div>
               <Select value={kind} onValueChange={(value) => setKind(value as typeof kind)}>
-                <SelectTrigger className="h-10 w-44">
+                <SelectTrigger className="h-10 w-44" aria-label={t("gym.packages.kindLabel")}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">{t("packages.kindAll")}</SelectItem>
                   <SelectItem value="DAY">{t("packages.kindDay")}</SelectItem>
                   <SelectItem value="PACKAGE">{t("packages.kindPackage")}</SelectItem>
+                  <SelectItem value="GROUP">{t("groupClasses.ticketFilter")}</SelectItem>
                 </SelectContent>
               </Select>
               <Select value={sort} onValueChange={setSort}>
@@ -294,7 +330,9 @@ export function PackagesPublicPage() {
               <>
                 <div className="grid gap-5 sm:grid-cols-2 xl:grid-cols-3">
                   {items.map((item) => (
-                    <PackageCard key={item.id} item={item} />
+                    item.groupClass
+                      ? <GroupPackageCard key={item.id} item={item} group={item.groupClass} />
+                      : <PackageCard key={item.id} item={item} />
                   ))}
                 </div>
                 <Pagination
@@ -318,6 +356,40 @@ export function PackagesPublicPage() {
   );
 }
 
+function GroupPackageCard({ item, group }: { item: MarketplaceTicketType; group: GroupClass }) {
+  const t = useTranslations();
+  const fmt = useFormatters();
+  return (
+    <ResultCard
+      footer={
+        <div className="space-y-3 border-t border-border pt-3">
+          <div>
+            <p className="text-xl font-black text-foreground">{formatCurrency(group.price)}</p>
+            <p className="text-xs text-muted-foreground">
+              {t("groupClasses.totalPrice")} · {t("groupClasses.seatsLeft", { count: group.seatsLeft })}
+            </p>
+          </div>
+          <GroupSeatBooking group={group} returnUrl="/packages" className="h-10 w-full" />
+        </div>
+      }
+    >
+      <div className="flex items-start justify-between gap-2">
+        <h2 className="line-clamp-2 min-h-12 text-base font-bold leading-6 text-foreground">{group.name}</h2>
+        <Badge variant="outline" className="shrink-0">{t("groupClasses.ticketFilter")}</Badge>
+      </div>
+      <Link href={`/gyms/${item.gymId}`} className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-primary">
+        <Building2 className="size-3.5 shrink-0" />
+        <span className="truncate">{item.gymName}</span>
+      </Link>
+      <ResultCardMeta icon={<CalendarDays />}>
+        {fmt.date(fromIsoDate(group.date))} · {group.startTime.slice(0, 5)}–{group.endTime.slice(0, 5)}
+      </ResultCardMeta>
+      <ResultCardMeta icon={<MapPin />}>{group.branchName} · {group.ptName}</ResultCardMeta>
+      <ResultCardExcerpt>{group.description || t("marketplace.noDescription")}</ResultCardExcerpt>
+    </ResultCard>
+  );
+}
+
 function PackageCard({ item }: { item: MarketplaceTicketType }) {
   const t = useTranslations();
   // Mua vé BẮT BUỘC kèm branchId. Vé không gắn chi nhánh nào thì không mua được
@@ -337,19 +409,26 @@ function PackageCard({ item }: { item: MarketplaceTicketType }) {
             <p className="text-xs text-muted-foreground">
               {t("packages.perDay", { price: formatCurrency(perDay) })}
             </p>
-            {/* Chỗ cho dòng phụ phí PT được giữ sẵn (min-h) — vé có PT và vé không
-                có PT nằm cạnh nhau thì khối giá vẫn cao bằng nhau. */}
-            <p className="mt-1 flex min-h-4 items-center gap-1 text-xs text-primary">
+            <div className="mt-1 min-h-8 text-xs">
               {item.ptSurchargePerDay ? (
                 <>
-                  <Sparkles className="size-3.5 shrink-0" />
-                  {t("packages.withPt", { price: formatCurrency(item.priceWithPt) })}
+                  <p className="flex items-start gap-1 text-primary">
+                    <Sparkles aria-hidden="true" className="size-3.5 shrink-0" />
+                    <span>{t("packages.ptSurchargePerDay", { price: formatCurrency(item.ptSurchargePerDay) })}</span>
+                  </p>
+                  <p className="pl-[18px] font-semibold text-foreground">
+                    {t("packages.withPt", { price: formatCurrency(item.priceWithPt) })}
+                  </p>
                 </>
               ) : null}
-            </p>
+            </div>
           </div>
 
-          {branch ? (
+          {isSampleListing(item.description) ? (
+            <p className="grid h-10 place-items-center text-center text-sm font-semibold text-muted-foreground">
+              {t("marketplace.sampleUnavailable")}
+            </p>
+          ) : branch ? (
             <Button asChild className="h-10 w-full">
               <Link href={`/checkout?branchId=${branch.id}&ticketTypeId=${item.id}`}>
                 {t("packages.book")}
