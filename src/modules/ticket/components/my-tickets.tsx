@@ -25,7 +25,8 @@ import { useFormatters } from "@/i18n/use-formatters";
 import { useMyDisputes } from "@/modules/dispute/hooks/use-dispute";
 import { ReviewCreateDialog } from "@/modules/review/components/review-create-dialog";
 import { useMyReviewedTargets } from "@/modules/review/hooks/use-review";
-import { useMyTickets, useOpenTicketDispute } from "../hooks/use-ticket";
+import { useCancelUnpaidTicket, useMyTickets, useOpenTicketDispute } from "../hooks/use-ticket";
+import { RequestTicketRefundDialog } from "./ticket-refunds";
 import type { Dispute } from "@/types/Dispute";
 import type { Ticket, TicketStatus } from "@/types/Ticket";
 
@@ -54,10 +55,10 @@ const FILTERS = [
  * huỷ/hoàn thì đã có kết luận. EXPIRED vẫn mở được: hết hạn chặn hoàn tiền tự
  * động, nên tranh chấp là đường duy nhất còn lại của khách.
  */
-const DISPUTABLE_STATUSES: TicketStatus[] = ["ACTIVE", "USED_UP", "EXPIRED"];
+export const DISPUTABLE_STATUSES: TicketStatus[] = ["ACTIVE", "USED_UP", "EXPIRED"];
 
 /** Tranh chấp còn "sống" — BE từ chối mở cái thứ hai khi vé đang có một cái. */
-const OPEN_DISPUTE_STATUSES = ["OPEN", "UNDER_REVIEW", "ESCALATED"];
+export const OPEN_DISPUTE_STATUSES = ["OPEN", "UNDER_REVIEW", "ESCALATED"];
 
 /**
  * "Vé của tôi" — điểm quay lại sau khi mua.
@@ -69,6 +70,7 @@ const OPEN_DISPUTE_STATUSES = ["OPEN", "UNDER_REVIEW", "ESCALATED"];
 export function MyTicketsPage() {
   const t = useTranslations("ticket.myTickets");
   const tRoot = useTranslations();
+  const tRefund = useTranslations("ticketRefunds");
   const [status, setStatus] = useState<"" | TicketStatus>("");
 
   const { data, isLoading } = useMyTickets(status ? { status, size: 50 } : { size: 50 });
@@ -99,9 +101,14 @@ export function MyTicketsPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-2xl font-semibold">{t("title")}</h1>
-        <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold">{t("title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("subtitle")}</p>
+        </div>
+        <Button asChild variant="outline">
+          <Link href="/profile/tickets/refunds">{tRefund("history")}</Link>
+        </Button>
       </div>
 
       <div className="flex flex-wrap gap-1.5">
@@ -155,12 +162,18 @@ function TicketRow({
   const t = useTranslations("ticket.myTickets");
   const tStatus = useTranslations("common.ticketStatus");
   const tDispute = useTranslations("ticket.myTickets.dispute");
+  const tRefund = useTranslations("ticketRefunds");
   const fmt = useFormatters();
   const [disputeOpen, setDisputeOpen] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
+  const [refundOpen, setRefundOpen] = useState(false);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const cancelUnpaid = useCancelUnpaidTicket();
+  const { toast } = useToast();
+  const canRequestRefund = ticket.status === "ACTIVE" && ticket.settlementStatus === "HELD" && !openDispute;
 
   const scheduled = ticket.scheduledDays ?? 0;
-  const needsScheduling = ticket.status === "ACTIVE" && scheduled < ticket.dayCount;
+  const needsScheduling = ticket.status === "ACTIVE" && !ticket.groupClassId && scheduled < ticket.dayCount;
 
   /*
    * Hạn khiếu nại do server tính (DisputeWindow) — null nghĩa là vé chưa kết
@@ -207,15 +220,25 @@ function TicketRow({
         ) : null}
       </div>
 
-      <div className="flex shrink-0 flex-wrap gap-2">
-        {ticket.status === "PENDING_PAYMENT" ? (
+      <div className="flex max-w-full flex-wrap gap-2">
+        {canRequestRefund ? (
+          <Button size="sm" variant="outline" onClick={() => setRefundOpen(true)}>
+            {tRefund("request")}
+          </Button>
+        ) : ticket.settlementStatus === "REFUND_PENDING" ? (
+          <Button asChild size="sm" variant="outline">
+            <Link href="/profile/tickets/refunds">{tRefund("status.PENDING")}</Link>
+          </Button>
+        ) : null}
+        {ticket.status === "PENDING_PAYMENT" ? <>
           <Button asChild size="sm">
             <Link href={`/checkout?ticketId=${ticket.id}`}>
               <CreditCard className="mr-1.5 size-3.5" />
               {t("pay")}
             </Link>
           </Button>
-        ) : null}
+          <Button size="sm" variant="outline" onClick={() => setCancelOpen(true)}>{t("cancelUnpaid")}</Button>
+        </> : null}
 
         {needsScheduling ? (
           <Button asChild size="sm">
@@ -250,7 +273,7 @@ function TicketRow({
               </Link>
             </Button>
           ) : (
-            <Button size="sm" variant="outline" onClick={() => setReviewOpen(true)}>
+            <Button size="sm" variant="accent" className="min-h-11" onClick={() => setReviewOpen(true)}>
               <Star className="mr-1.5 size-3.5" />
               {t("review")}
             </Button>
@@ -274,6 +297,20 @@ function TicketRow({
         ) : null}
       </div>
 
+      {refundOpen && (
+        <RequestTicketRefundDialog ticket={ticket} onClose={() => setRefundOpen(false)} />
+      )}
+
+      {cancelOpen && <Dialog open title={t("cancelUnpaid")} onClose={() => setCancelOpen(false)}>
+        <p className="text-sm text-muted-foreground">{t("cancelUnpaidHint")}</p>
+        {cancelUnpaid.isError && <p role="alert" className="mt-2 text-sm text-destructive">{toErrorMessage(cancelUnpaid.error)}</p>}
+        <Button className="mt-4" type="button" variant="destructive" disabled={cancelUnpaid.isPending}
+          onClick={() => cancelUnpaid.mutate(ticket.id, { onSuccess: () => {
+            setCancelOpen(false);
+            toast({ type: "success", title: t("cancelUnpaidSuccess") });
+          } })}>{t("cancelUnpaidConfirm")}</Button>
+      </Dialog>}
+
       {reviewOpen && (
         <ReviewCreateDialog
           target={{ kind: "gym", ticketId: ticket.id, name: ticket.gymName }}
@@ -296,7 +333,7 @@ function TicketRow({
  * phần tiền đang giữ thay vì chỉ giá trị một ngày. Tranh chấp cấp buổi vẫn đi
  * qua cùng endpoint với `sessionId`, dành cho màn lịch của vé.
  */
-function OpenDisputeDialog({ ticket, onClose }: { ticket: Ticket; onClose: () => void }) {
+export function OpenDisputeDialog({ ticket, sessionId, onClose }: { ticket: Ticket; sessionId?: number; onClose: () => void }) {
   const t = useTranslations("ticket.myTickets.dispute");
   const tCommon = useTranslations("common");
   const { toast } = useToast();
@@ -310,7 +347,7 @@ function OpenDisputeDialog({ ticket, onClose }: { ticket: Ticket; onClose: () =>
       return;
     }
     try {
-      await openDispute.mutateAsync({ ticketId: ticket.id, reason: trimmed });
+      await openDispute.mutateAsync({ ticketId: ticket.id, reason: trimmed, sessionId });
       toast({ type: "success", title: t("opened"), description: t("openedHint") });
       onClose();
     } catch (e) {

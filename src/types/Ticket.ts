@@ -1,4 +1,5 @@
 import type { PaginatedResult } from "@/shared/types/pagination.type";
+import type { GroupClass } from "@/services/group-class.service";
 
 /** Vé một ngày (dayCount = 1) hoặc vé gói n ngày liên tiếp. */
 export type TicketKind = "DAY" | "PACKAGE";
@@ -17,7 +18,8 @@ export type TicketStatus =
  * `CANCELLED_BY_CUSTOMER` = khách tự huỷ đúng ngày đó và đã nhận hoàn theo mốc
  * báo trước (V94) — vé vẫn sống, nhưng ngày đó đã tiêu.
  */
-export type SessionStatus = "SCHEDULED" | "DONE" | "CANCELLED" | "CANCELLED_BY_CUSTOMER";
+export type SessionStatus = "SCHEDULED" | "DONE" | "CANCELLED" | "CANCELLED_BY_CUSTOMER" | "CANCELLED_BY_GYM" | "PT_REBOOK_AVAILABLE";
+export type AttendanceStatus = "UNRECORDED" | "PRESENT" | "ABSENT";
 
 export type CatalogStatus = "PUBLISHED" | "HIDDEN" | "PAUSED" | "ARCHIVED";
 
@@ -91,15 +93,17 @@ export interface MarketplaceTicketType {
   gymCity?: string | null;
   gymDistrict?: string | null;
   branches: TicketTypeBranchRef[];
+  groupClass?: GroupClass | null;
 }
 
 export interface MarketplaceTicketTypeParams {
-  /** Bỏ trống = cả vé ngày lẫn vé gói. */
-  kind?: TicketKind;
+  /** Bỏ trống để lấy tất cả loại vé và lớp nhóm. */
+  kind?: TicketKind | "GROUP";
   keyword?: string;
   city?: string;
   district?: string;
-  /** Theo giá NIÊM YẾT, chưa cộng phụ phí PT. */
+  branchId?: number;
+  /** Giá niêm yết cho vé thường, giá trọn một suất cho lớp nhóm. */
   minPrice?: number;
   maxPrice?: number;
   page?: number;
@@ -146,6 +150,8 @@ export interface TicketQuoteRequest {
   withPt: boolean;
   voucherCode?: string;
   useLoyaltyPoints: boolean;
+  walletPaymentKey?: string;
+  expectedWalletAmount?: number;
   /**
    * V82: dịch vụ khách tick thêm. Phải gửi ở CẢ quote lẫn purchase — FE không
    * được tự cộng tiền dịch vụ vì payableAmount do BE chốt chính là số in lên
@@ -200,6 +206,19 @@ export interface PaymentOrder {
 }
 
 export interface TrainingSession {
+  groupClassId?: number;
+  groupClassName?: string;
+  gymBranchId?: number;
+  gymBranchName?: string;
+  gymCancellationReason?: string | null;
+  paidPtDurationMinutes?: number | null;
+  attendanceStatus?: AttendanceStatus;
+  ptAttendanceStatus?: AttendanceStatus;
+  attendanceReason?: string | null;
+  customerNote?: string | null;
+  ptNote?: string | null;
+  ptAcknowledgedAt?: string | null;
+  gymAcknowledgedAt?: string | null;
   ptAddonPaid?: boolean;
   id: number;
   ticketId: number;
@@ -211,6 +230,8 @@ export interface TrainingSession {
   ptSlotStart?: string | null;
   ptSlotEnd?: string | null;
   checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  checkedOutBy?: string | null;
   ptConfirmedAt?: string | null;
   evidenceUrl?: string | null;
   /**
@@ -226,6 +247,7 @@ export interface TrainingSession {
 }
 
 export interface Ticket {
+  groupClassId?: number;
   id: number;
   customerId: number;
   customerName: string;
@@ -343,9 +365,24 @@ export interface PtSlotCell {
  * giá trị cả ngày), chỉ còn treo một quyết định của khách: chọn PT thay thế hay
  * nhận hoàn phụ phí HLV của ngày đó.
  */
-export type PtCancellationStatus = "PENDING_CUSTOMER" | "REPLACED" | "REFUNDED";
+export type PtCancellationStatus = "PENDING_CUSTOMER" | "REPLACED" | "REFUNDED" | "CREDIT_RESTORED";
 
 export interface SessionPtCancellation {
+  ticketId: number;
+  branchId: number;
+  minutesPerDay?: number | null;
+  ticketExpiresAt?: string | null;
+  proposedDate?: string | null;
+  proposedSlotStart?: string | null;
+  cancelledAt?: string | null;
+  reason?: string | null;
+  lateCancellation?: boolean | null;
+  responsibleParty?: string | null;
+  customerName?: string | null;
+  extensionStatus?: string | null;
+  extensionReason?: string | null;
+  extensionDays?: number | null;
+  extensionDecision?: string | null;
   id: number;
   sessionId: number;
   sessionDate: string;
@@ -365,6 +402,16 @@ export interface SessionPtCancellation {
 // ---------------------------------------------------------------------------
 
 export interface GymCalendarEntry {
+  gymCancellationReason?: string | null;
+  sessionDate: string;
+  status: SessionStatus;
+  minutesPerDay?: number | null;
+  attendanceStatus?: AttendanceStatus;
+  ptAttendanceStatus?: AttendanceStatus;
+  attendanceReason?: string | null;
+  customerNote?: string | null;
+  ptNote?: string | null;
+  gymAcknowledgedAt?: string | null;
   sessionId: number;
   ticketId: number;
   customerName: string;
@@ -376,7 +423,11 @@ export interface GymCalendarEntry {
   slotStart?: string | null;
   slotEnd?: string | null;
   checkedIn: boolean;
+  checkedInAt?: string | null;
+  checkedOutAt?: string | null;
+  checkedOutBy?: string | null;
   ptConfirmed: boolean;
+  ptConfirmationAvailable: boolean;
 }
 
 export interface GymCalendarDay {
@@ -428,4 +479,5 @@ export interface TicketExpiryConfig {
 
 export type TicketPage = PaginatedResult<Ticket>;
 export type TicketRefundPage = PaginatedResult<TicketRefund>;
+export type PtCancellationPage = PaginatedResult<SessionPtCancellation>;
 export type MarketplaceTicketTypePage = PaginatedResult<MarketplaceTicketType>;

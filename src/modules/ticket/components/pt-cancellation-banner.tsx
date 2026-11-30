@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { useState } from "react";
+import Link from "next/link";
 import { AlertTriangle } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/lib/toast-provider";
@@ -9,6 +11,8 @@ import { formatCurrency } from "@/utils/format.util";
 import { ticketService } from "@/services/ticket.service";
 import { Button } from "@/shared/components/ui/button";
 import { ptAvailabilityKeys, ptCancellationKeys, sessionKeys } from "../query-keys";
+import { RebookPtDialog, PtExtensionDialog } from "./pt-session-actions";
+import type { SessionPtCancellation } from "@/types/Ticket";
 
 interface PtCancellationBannerProps {
   /** Chỉ hiện cho những buổi đang nằm trên màn hình; bỏ trống = hiện tất cả. */
@@ -32,10 +36,13 @@ export function PtCancellationBanner({
   onPickReplacement,
 }: PtCancellationBannerProps) {
   const t = useTranslations("ptCancellation");
+  const tr = useTranslations("ptRebooking");
+  const [rebooking, setRebooking] = useState<SessionPtCancellation | null>(null);
+  const [extending, setExtending] = useState<SessionPtCancellation | null>(null);
   const { toast } = useToast();
   const client = useQueryClient();
 
-  const { data } = useQuery({
+  const { data, isError, error, refetch } = useQuery({
     queryKey: ptCancellationKeys.mine(),
     queryFn: () => ticketService.myPtCancellations(),
   });
@@ -52,13 +59,28 @@ export function PtCancellationBanner({
   });
 
   const items = (data ?? []).filter(
-    (item) => !sessionIds || sessionIds.includes(item.sessionId),
+    (item) => item.status === "CREDIT_RESTORED" || !sessionIds || sessionIds.includes(item.sessionId),
   );
+  if (isError) return <p role="alert" className="text-sm text-destructive">{toErrorMessage(error)} <Button variant="outline" onClick={() => refetch()}>{tr("retry")}</Button></p>;
   if (items.length === 0) return null;
 
   return (
     <div className="space-y-2">
       {items.map((item) => {
+        if (item.status === "CREDIT_RESTORED") return (
+          <div key={item.id} className="space-y-3 rounded-xl border border-warning/40 bg-warning-muted p-4 text-sm">
+            <p className="font-medium">{tr("creditHeadline", { ptName: item.formerPtName ?? "", date: item.sessionDate })}</p>
+            <p>{tr("creditHelp")}</p>
+            {item.reason && <p className="whitespace-pre-wrap break-words text-muted-foreground">{item.reason}</p>}
+            {item.proposedDate && <p>{tr("suggested", { date: item.proposedDate, time: item.proposedSlotStart?.slice(0, 5) ?? "" })}</p>}
+            {item.extensionStatus && <p>{tr(`extensionStates.${item.extensionStatus as "PENDING" | "APPROVED" | "REJECTED"}`)} {item.extensionDecision}</p>}
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={() => setRebooking(item)}>{tr("rebook")}</Button>
+              <Button variant="outline" disabled={item.extensionStatus === "PENDING"} onClick={() => setExtending(item)}>{tr("extension")}</Button>
+              <Button variant="outline" asChild><Link href="/profile/tickets">{tr("refundRequest")}</Link></Button>
+            </div>
+          </div>
+        );
         const canRefund = (item.estimatedRefund ?? 0) > 0;
         return (
           <div
@@ -103,6 +125,8 @@ export function PtCancellationBanner({
           </div>
         );
       })}
+      {rebooking && <RebookPtDialog item={rebooking} onClose={() => setRebooking(null)} />}
+      {extending && <PtExtensionDialog item={extending} onClose={() => setExtending(null)} />}
     </div>
   );
 }

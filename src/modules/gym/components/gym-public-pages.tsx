@@ -12,6 +12,7 @@ import {
 } from "@/services/marketplace.service";
 import { ticketService } from "@/services/ticket.service";
 import { favoritesService } from "@/services/favorites.service";
+import { PublicGroupClasses } from "@/modules/ticket/components/group-classes";
 import { useAuthStore } from "@/modules/auth/auth.store";
 import { ReportIssueButton } from "@/modules/report/report-issue-button";
 import { SiteLayout } from "@/modules/layout/site-layout";
@@ -21,6 +22,8 @@ import { RatingStars } from "@/shared/components/common/rating-stars";
 import { ImageGallery } from "@/shared/components/media/image-gallery";
 import { SmartImage } from "@/shared/components/media/smart-image";
 import { toGalleryImages } from "@/shared/utils/media.util";
+import { isSampleListing, SampleFeedback } from "@/modules/review/components/sample-feedback";
+import { RankingsDialog } from "@/modules/review/components/rankings-dialog";
 import { PublicReviews } from "@/modules/review/components/public-reviews";
 import { Button } from "@/shared/components/ui/button";
 import { Pagination } from "@/shared/components/ui/pagination";
@@ -150,7 +153,7 @@ export function GymsPublicPage() {
   // danh sách y nguyên -> tưởng filter hỏng. Chỉ ô từ khoá còn chờ submit.
   const [appliedKeyword, setAppliedKeyword] = useState("");
   // UC-008: sắp xếp kết quả — sort theo field entity (BE Spring Pageable).
-  const [sort, setSort] = useState("createdAt,desc");
+  const [sort, setSort] = useState("avgRating,id,desc");
   // UC-18 (V55): tâm + bán kính tìm kiếm. KHÔNG gộp vào `params` vì hai nhóm này
   // được áp dụng khác nhau: bộ lọc text chờ bấm "Áp dụng", còn đổi vị trí/bán
   // kính phải cho kết quả ngay (người dùng vừa bấm "Vị trí của tôi" và đang đợi).
@@ -513,24 +516,27 @@ export function GymsPublicPage() {
               ? t("marketplace.foundGymsNear", { count: total, city: params.city })
               : t("marketplace.foundGyms", { count: total })}</p>
               </div>
-              {/* Đang tìm theo bán kính thì thứ tự luôn là "gần nhất trước" — hiện nhãn
-                  tĩnh thay vì dropdown vô hiệu để khỏi mời người dùng bấm vào chỗ chết. */}
-              {location ? (
-                <span className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-semibold text-muted-foreground">
-                  <Navigation className="size-4 text-primary" /> {t("marketplace.nearby.sortByDistance")}
-                </span>
-              ) : (
-                <Select value={sort} onValueChange={setSort}>
-                  <SelectTrigger className="h-10 w-44"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="createdAt,desc">{t("marketplace.sortNewest")}</SelectItem>
-                    {/* UC-008 (V51): sort theo cột denorm avg_rating */}
-                    <SelectItem value="avgRating,desc">{t("marketplace.sortTopRated")}</SelectItem>
-                    <SelectItem value="gymName,asc">{t("marketplace.sortNameAsc")}</SelectItem>
-                    <SelectItem value="gymName,desc">{t("marketplace.sortNameDesc")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <RankingsDialog scope="gyms" />
+                {/* Đang tìm theo bán kính thì thứ tự luôn là "gần nhất trước" — hiện nhãn
+                    tĩnh thay vì dropdown vô hiệu để khỏi mời người dùng bấm vào chỗ chết. */}
+                {location ? (
+                  <span className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-border px-3 text-sm font-semibold text-muted-foreground">
+                    <Navigation className="size-4 text-primary" /> {t("marketplace.nearby.sortByDistance")}
+                  </span>
+                ) : (
+                  <Select value={sort} onValueChange={setSort}>
+                    <SelectTrigger className="h-10 w-44"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="createdAt,desc">{t("marketplace.sortNewest")}</SelectItem>
+                      {/* UC-008 (V51): sort theo cột denorm avg_rating */}
+                      <SelectItem value="avgRating,id,desc">{t("marketplace.sortTopRated")}</SelectItem>
+                      <SelectItem value="gymName,asc">{t("marketplace.sortNameAsc")}</SelectItem>
+                      <SelectItem value="gymName,desc">{t("marketplace.sortNameDesc")}</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              </div>
             </div>
 
             {/* Bản đồ chỉ có ý nghĩa khi đã chọn tâm tìm kiếm. */}
@@ -809,6 +815,7 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
     toGalleryImages((media.data ?? []).filter((m) => m.branchId != null && m.branchId === branchId));
   // Nút "Đặt lịch" mở popup mua vé của CHÍNH gym này. Trước đây nó trỏ về
   // `/gyms/{id}` — tức đúng trang đang đứng, một nút không làm gì cả.
+  const sample = isSampleListing(g.description);
   const bookingHref = `/checkout?gymId=${gymId}`;
   return (
     <SiteLayout>
@@ -835,7 +842,7 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
               <div className="absolute inset-0 grid place-items-center opacity-20"><Building2 className="size-28 text-success-foreground" /></div>
             )}
             {/* Bug 14: badge data-driven — chỉ hiện khi hồ sơ thật sự APPROVED. */}
-            {g.verified && (
+            {!isSampleListing(g.description) && g.verified && (
               <span className="absolute left-5 top-5 inline-flex items-center gap-1.5 rounded-full bg-success px-3 py-1 text-xs font-bold text-success-foreground">
                 <BadgeCheck className="size-3.5" /> {t("marketplace.verified")}
               </span>
@@ -854,16 +861,16 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
               </div>
               {/* A-19: gỡ badge t("marketplace.openNow") hardcode — giờ mở cửa thật hiển thị theo chi nhánh bên dưới */}
               {/* A-11: yêu thích gym ngay từ trang chi tiết */}
-              <div className="flex items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 {/* UC-070: báo cáo vấn đề dịch vụ/hành vi của gym */}
                 <ReportIssueButton targetType="GYM" targetId={gymId} targetName={g.gymName} />
                 <GymFavoriteButton gymId={gymId} />
-                <Link
+                {!sample && <Link
                   href={bookingHref}
                   className="inline-flex h-9 items-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground transition-colors hover:bg-primary/90"
                 >
                   <CalendarCheck className="size-4" /> {t("marketplace.book")}
-                </Link>
+                </Link>}
               </div>
             </div>
           </div>
@@ -902,16 +909,16 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
 
           {/* Bug 10: thẻ t("marketplace.contact") trùng lặp -> CTA đặt lịch. */}
           <aside className="rounded-2xl border border-primary/20 bg-primary/10 p-6 h-max">
-            <h3 className="text-sm font-bold text-foreground">{t("marketplace.readyTitle")}</h3>
+            <h3 className="text-sm font-bold text-foreground">{t(sample ? "marketplace.sampleBooking" : "marketplace.readyTitle")}</h3>
             <p className="mt-1 text-xs text-muted-foreground">
-              {t("marketplace.readyBody", { name: g.gymName ?? "" })}
+              {!sample && t("marketplace.readyBody", { name: g.gymName ?? "" })}
             </p>
-            <Link
+            {!sample && <Link
               href={bookingHref}
               className="mt-3 flex h-10 items-center justify-center gap-2 rounded-lg bg-primary text-sm font-bold text-primary-foreground transition-colors hover:bg-primary/90"
             >
               <CalendarCheck className="size-4" /> {t("marketplace.bookNow")}
-            </Link>
+            </Link>}
           </aside>
         </div>
 
@@ -967,9 +974,9 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
           ) : !(branches.data ?? []).length ? (
             <p className="mt-3 text-sm text-muted-foreground">{t("marketplace.noBranches")}</p>
           ) : (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2">
               {(branches.data ?? []).map((b) => (
-                <div key={b.id} className="rounded-2xl border border-border p-4">
+                <div key={b.id} className="min-w-0 break-words rounded-2xl border border-border p-4">
                   <p className="font-bold text-foreground">{b.name}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">{[b.address, b.district, b.city].filter(Boolean).join(", ")}</p>
                   {b.amenities && <p className="mt-1 text-[11px] text-muted-foreground">{t("marketplace.amenitiesLabel")} {b.amenities}</p>}
@@ -991,11 +998,15 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
                     <ul className="mt-3 space-y-1.5">
                       {(ticketTypesByBranch.get(b.id!) ?? []).map((type) => (
                         <li key={type.id}>
-                          <Link
+                          {sample ? (
+                            <span className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-sm">
+                              {type.name} <strong>{formatCurrency(type.price)}</strong>
+                            </span>
+                          ) : <Link
                             href={`/checkout?branchId=${b.id}&ticketTypeId=${type.id}`}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-border px-3 py-2 text-sm hover:border-primary"
+                            className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border border-border px-3 py-2 text-sm hover:border-primary"
                           >
-                            <span className="min-w-0 truncate">
+                            <span className="min-w-0 flex-1 basis-24 break-words">
                               {type.name}
                               <span className="ml-1 text-xs text-muted-foreground">
                                 {type.kind === "DAY"
@@ -1006,7 +1017,7 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
                             <span className="shrink-0 font-extrabold text-primary">
                               {formatCurrency(type.price)}
                             </span>
-                          </Link>
+                          </Link>}
                         </li>
                       ))}
                     </ul>
@@ -1049,7 +1060,7 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
               {ptBranchId ? t("marketplace.noTrainersAtBranch") : t("marketplace.noTrainers")}
             </p>
           ) : (
-            <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {(pts.data?.content ?? []).map((pt) => (
                 <Link key={pt.id} href={`/trainers/${pt.id}`} className="rounded-2xl border border-border p-4 transition-colors hover:border-primary/50">
                   <p className="font-bold text-foreground">{pt.displayName ?? t("marketplace.trainers")}</p>
@@ -1062,22 +1073,24 @@ export function GymPublicDetailPage({ gymId }: { gymId: number }) {
           )}
         </section>
 
+        {!sample && <PublicGroupClasses gymId={gymId} />}
+
         {/* UC-009: đánh giá công khai của khách đã tập tại gym (chỉ hiển thị). */}
-        <PublicReviews
+        {isSampleListing(g.description) ? <SampleFeedback scope="gym" /> : <PublicReviews
           scope="gym"
           targetId={gymId}
           average={g.averageRating}
           count={g.reviewCount}
-        />
+        />}
 
         {/* Bug 10: nút đặt lịch ở cuối trang. */}
         <div className="mt-8">
-          <Link
+          {!sample && <Link
             href={bookingHref}
             className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-primary text-base font-bold text-primary-foreground shadow-lg shadow-primary/20 transition-colors hover:bg-primary/90"
           >
             <CalendarCheck className="size-5" /> {t("marketplace.bookAt", { name: g.gymName ?? "" })}
-          </Link>
+          </Link>}
         </div>
       </main>
     </SiteLayout>
