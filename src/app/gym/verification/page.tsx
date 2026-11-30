@@ -44,18 +44,13 @@ import {
 } from "@/shared/components/ui/select";
 import { IconButton } from "@/shared/components/ui/icon-button";
 import { useTranslations } from "next-intl";
+import { GYM_VERIFICATION_DOCUMENT_TYPES as DOC_TYPES } from "@/shared/utils/enum-label.util";
 
 /* Chỉ giữ khoá i18n ở module scope — nhãn resolve trong component vì t() cần hook. */
 const STATUS_STEP_KEYS = [
   "gym.verification.stepBusiness",
   "gym.verification.stepDocs",
   "gym.verification.stepPending",
-] as const;
-
-const DOC_TYPES = [
-  { type: "BUSINESS_LICENSE", labelKey: "gym.verification.docLicense" },
-  { type: "TAX_CERT", labelKey: "gym.verification.docTax" },
-  { type: "SUPPLEMENT", labelKey: "gym.verification.docExtra" },
 ] as const;
 
 const DOC_TYPE_KEY: Record<string, (typeof DOC_TYPES)[number]["labelKey"]> =
@@ -180,6 +175,12 @@ export default function GymVerificationPage() {
   const { data: status, isError: statusError, error: statusErrorObj } = useQuery({
     queryKey: ["gym-verification-status"],
     queryFn: gymService.getVerificationStatus,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: "always",
+    refetchInterval: (query) => {
+      const current = query.state.data?.verificationStatus;
+      return current === "PENDING" || current === "APPROVED" ? 15_000 : false;
+    },
   });
 
   useEffect(() => {
@@ -197,7 +198,16 @@ export default function GymVerificationPage() {
         pinnedByUser: status.coordinatesPinned,
       });
     }
-    if (status.documents?.length) setDocuments(status.documents);
+    const uploaded = status.documents ?? [];
+    const firstLicense = uploaded.find((doc) => doc.documentType === DOC_TYPES[0].type);
+    const remaining = uploaded.filter((doc) => doc !== firstLicense);
+    setDocuments([
+      firstLicense ?? { documentType: DOC_TYPES[0].type, fileUrl: "" },
+      ...remaining,
+      ...DOC_TYPES.slice(1)
+        .filter(({ type }) => !remaining.some((doc) => doc.documentType === type))
+        .map(({ type }) => ({ documentType: type, fileUrl: "" })),
+    ]);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [status?.verificationStatus]);
 
@@ -259,9 +269,12 @@ export default function GymVerificationPage() {
       toast({ type: "warning", title: t("gym.verification.nameRequired") });
       return;
     }
-    // Không bắt buộc, nhưng đã điền thì phải gọi được — chặn tại chỗ thay vì
-    // để BE trả 400 sau một vòng gọi mạng.
-    if (phone.trim() && !isVietnamPhone(phone)) {
+    const missing = !address.trim() ? "address" : !phone.trim() ? "phone" : null;
+    if (missing) {
+      toast({ type: "warning", title: t("common.validation.required", { field: t(`common.table.${missing}`) }) });
+      return;
+    }
+    if (!isVietnamPhone(phone)) {
       toast({ type: "warning", title: t("common.validation.phone") }); return;
     }
     const validDocs = documents.filter((d) => d.fileUrl.trim());
@@ -272,13 +285,13 @@ export default function GymVerificationPage() {
     submitMut.mutate({
       gymName: gymName.trim(),
       description: description.trim() || undefined,
-      address: address.trim() || undefined,
+      address: address.trim(),
       city: city.trim() || undefined,
       // V66: cột `district` nay mang phường/xã — VN bỏ cấp huyện từ đợt sắp
       // xếp đơn vị hành chính 2025. Giữ tên field để không phải đổi cùng lúc
       // cả bộ lọc marketplace, tìm kiếm vé và màn so sánh gym.
       district: ward.trim() || undefined,
-      phone: phone.trim() || undefined,
+      phone: phone.trim(),
       latitude: coords?.lat,
       longitude: coords?.lng,
       placeId: coords?.placeId,
@@ -373,7 +386,7 @@ export default function GymVerificationPage() {
               </div>
             )}
             {isRequiresInfo && (
-              <div className="mt-4 flex items-start gap-3 p-3 rounded-xl bg-warning-muted border border-warning/30">
+              <div role="status" className="mt-4 flex items-start gap-3 p-3 rounded-xl bg-warning-muted border border-warning/30">
                 <AlertCircle className="size-4 text-warning mt-0.5 shrink-0" />
                 <div>
                   <p className="text-sm font-semibold text-warning">{t("gym.verification.needInfoTitle")}</p>
@@ -381,6 +394,16 @@ export default function GymVerificationPage() {
                     <p className="text-xs text-warning mt-0.5">{t("gym.verification.adminNote")} {status.reviewNote}</p>
                   )}
                   <p className="text-xs text-warning mt-1">{t("gym.verification.needInfoBody")}</p>
+                </div>
+              </div>
+            )}
+            {status?.addressVerified === false && (
+              <div role="status" className="mt-4 flex items-start gap-3 rounded-xl border border-warning/30 bg-warning-muted p-3">
+                <AlertCircle className="size-4 shrink-0 text-warning" />
+                <div className="space-y-1 text-sm text-foreground">
+                  <p className="font-semibold">{t("gym.settings.addressRecheckNotice")}</p>
+                  {status.addressReviewNote && <p>{status.addressReviewNote}</p>}
+                  <Link href="/gym/settings" className="font-medium text-primary underline">{t("gym.verification.updateAddress")}</Link>
                 </div>
               </div>
             )}
@@ -443,7 +466,7 @@ export default function GymVerificationPage() {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.address")}</label>
+                    <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.address")} *</label>
                     {/* UC-18 (V55): chọn từ gợi ý địa chỉ để hồ sơ có toạ độ chuẩn
                         ngay từ lúc đăng ký và xuất hiện đúng chỗ khi khách tìm
                         "gym quanh đây". Không có gợi ý nào thì ô này vẫn gõ tay
@@ -513,10 +536,12 @@ export default function GymVerificationPage() {
                     </p>
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.phone")}</label>
+                    <label htmlFor="gym-verification-phone" className="block text-xs font-semibold text-muted-foreground mb-1.5">{t("common.table.phone")} *</label>
                     <Input
                       type="tel"
                       inputMode="tel"
+                      id="gym-verification-phone"
+                      required
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="0901 234 567"

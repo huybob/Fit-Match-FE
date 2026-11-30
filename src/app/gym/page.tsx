@@ -16,14 +16,11 @@ import { useAuthStore } from "@/modules/auth/auth.store";
 import { gymService } from "@/services/gym.service";
 import { reportService } from "@/services/report.service";
 import { ticketService } from "@/services/ticket.service";
-import { formatCurrency } from "@/utils/format.util";
+import { formatCurrency, vietnamClock } from "@/utils/format.util";
+import { addDays } from "@/modules/ticket/calendar-date.util";
 import { useTranslations } from "next-intl";
 import type { TicketStatus } from "@/types/Ticket";
 import { useFormatters } from "@/i18n/use-formatters";
-
-function isoDate(d: Date) {
-  return d.toISOString().slice(0, 10);
-}
 
 export default function GymDashboardPage() {
   const t = useTranslations();
@@ -33,10 +30,8 @@ export default function GymDashboardPage() {
 
   // Cửa sổ 30 ngày gần nhất — tính một lần mỗi mount.
   const range = useMemo(() => {
-    const to = new Date();
-    const from = new Date();
-    from.setDate(from.getDate() - 30);
-    return { from: isoDate(from), to: isoDate(to) };
+    const { date: to } = vietnamClock();
+    return { from: addDays(to, -30), to };
   }, []);
 
   const verification = useQuery({

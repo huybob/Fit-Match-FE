@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@/lib/toast-provider";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { shiftService } from "@/services/shift.service";
-import { resolveFileUrl } from "@/services/file.service";
+import { openSecureFile } from "@/shared/utils/secure-file.util";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
 import { Badge } from "@/shared/components/ui/badge";
 import { Button } from "@/shared/components/ui/button";
@@ -79,7 +79,6 @@ export function LeaveRequestReview() {
       toast({ type: "success", title: t("approved") });
       setApproving(null);
     },
-    onError: (error) => toast({ type: "error", title: toErrorMessage(error) }),
   });
 
   const reject = useMutation({
@@ -157,15 +156,15 @@ export function LeaveRequestReview() {
                       {request.reason}
                     </p>
                     {request.attachmentUrl ? (
-                      <a
-                        href={resolveFileUrl(request.attachmentUrl)}
-                        target="_blank"
-                        rel="noreferrer"
+                      <button
+                        type="button"
+                        onClick={() => openSecureFile(request.attachmentUrl!).catch((error) =>
+                          toast({ type: "error", title: toErrorMessage(error) }))}
                         className="mt-1 inline-flex items-center gap-1 text-xs text-primary hover:underline"
                       >
                         <Paperclip className="size-3" />
                         {t("attachment")}
-                      </a>
+                      </button>
                     ) : null}
                   </TableCell>
                   <TableCell>
@@ -181,7 +180,10 @@ export function LeaveRequestReview() {
                   <TableCell className="text-right">
                     {request.status === "PENDING" ? (
                       <div className="flex justify-end gap-1">
-                        <Button variant="ghost" size="sm" onClick={() => setApproving(request)}>
+                        <Button variant="ghost" size="sm" onClick={() => {
+                          approve.reset();
+                          setApproving(request);
+                        }}>
                           <Check className="mr-1 size-4" />
                           {t("approve")}
                         </Button>
@@ -205,6 +207,7 @@ export function LeaveRequestReview() {
             <DialogTitle>{t("approveTitle")}</DialogTitle>
             <DialogDescription>{t("approveConsequence")}</DialogDescription>
           </DialogHeader>
+          {approve.isError && <p role="alert" className="text-sm text-destructive">{toErrorMessage(approve.error)}</p>}
           <DialogFooter>
             <Button variant="outline" onClick={() => setApproving(null)}>
               {t("cancel")}

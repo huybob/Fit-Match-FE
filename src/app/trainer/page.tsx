@@ -2,9 +2,9 @@
 
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Award, ShieldCheck, Clock, AlertCircle, CheckCircle2, Loader2, MapPin } from "lucide-react";
+import { Pencil, Clock, AlertCircle, CheckCircle2, Loader2, MapPin } from "lucide-react";
 import { trainerService } from "@/services/trainer.service";
-import type { CertificationResponse, UpdatePtProfileRequest } from "@/types/Trainer";
+import type { UpdatePtProfileRequest } from "@/types/Trainer";
 import { useToast } from "@/lib/toast-provider";
 import { toErrorMessage } from "@/shared/utils/error.util";
 import { Button } from "@/shared/components/ui/button";
@@ -12,6 +12,7 @@ import { Input } from "@/shared/components/ui/input";
 import { Textarea } from "@/shared/components/ui/textarea";
 import { Dialog } from "@/shared/components/ui/dialog";
 import { PtScheduleCalendar } from "@/modules/trainer/components/pt-schedule-calendar";
+import { TrainerCertifications } from "@/modules/trainer/components/trainer-certifications";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { ImageUploader } from "@/shared/components/media/image-uploader";
 import { SmartImage } from "@/shared/components/media/smart-image";
@@ -45,15 +46,12 @@ export default function TrainerSelfServicePage() {
   });
   const profile = profileQuery.data;
   const isLoading = profileQuery.isLoading;
-  // A-6 (audit 2026-07-17): badge trước đây đọc verificationStatus từ preview —
-  // response không có field đó nên luôn hiện "Chưa xác minh". Gọi đúng endpoint.
+  // Gym-managed trainers skip the legacy profile approval workflow.
+  const usesLegacyApproval = profile != null && profile.gymId == null;
   const { data: verification } = useQuery({
     queryKey: ["pt-verification-status"],
     queryFn: trainerService.getVerificationStatus,
-  });
-  const { data: certs = [] } = useQuery({
-    queryKey: ["pt-my-certs"],
-    queryFn: trainerService.listCertifications
+    enabled: usesLegacyApproval,
   });
 
   /*
@@ -142,9 +140,11 @@ export default function TrainerSelfServicePage() {
                     <div>
                       <h2 className="text-xl font-bold text-foreground">{profile?.displayName ?? "—"}</h2>
                       {profile?.specialization && <p className="text-sm text-muted-foreground mt-0.5">{profile.specialization}</p>}
-                      <span className={`inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-full text-[11px] font-semibold ${st.cls}`}>
-                        <StIcon className="size-3" /> {t(`trainer.verifyStatus.${st.key}`)}
-                      </span>
+                      {usesLegacyApproval && verification && (
+                        <span className={`inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-full text-[11px] font-semibold ${st.cls}`}>
+                          <StIcon className="size-3" /> {t(`trainer.verifyStatus.${st.key}`)}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <Button onClick={() => setOpen(true)} className="gap-2 bg-primary hover:bg-primary/90 text-primary-foreground">
@@ -174,7 +174,7 @@ export default function TrainerSelfServicePage() {
                   </p>
                 </div>
                 )}
-                {verification?.rejectionReason && (
+                {usesLegacyApproval && verification?.rejectionReason && (
                   <div className="mt-4 p-3 rounded-xl bg-destructive/10 border border-destructive/30 text-sm text-destructive">{verification.rejectionReason}</div>
                 )}
                 <div className="mt-5 grid grid-cols-2 gap-4 text-sm">
@@ -187,24 +187,7 @@ export default function TrainerSelfServicePage() {
               </div>
             </div>
 
-            <div className="bg-card rounded-2xl border border-border shadow-sm p-6">
-              <h2 className="flex items-center gap-2 text-sm font-bold text-foreground mb-3"><Award className="size-4 text-primary" /> {t("trainer.profile.certs")}</h2>
-              {(certs as CertificationResponse[]).length === 0 ? (
-                <p className="text-xs text-muted-foreground py-2">{t("trainer.profile.noCerts")}</p>
-              ) : (
-                <div className="space-y-2">
-                  {(certs as CertificationResponse[]).map((c) => (
-                    <div key={c.id} className="flex items-center gap-2.5 p-3 bg-muted/40 rounded-xl border border-border">
-                      <ShieldCheck className="size-4 text-primary shrink-0" />
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-foreground truncate">{c.name}</p>
-                        {c.issuingOrganization && <p className="text-[10px] text-muted-foreground truncate">{c.issuingOrganization}</p>}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
+            <TrainerCertifications />
           </div>
         )}
         {profile?.id ? <div className="mt-6"><PtScheduleCalendar ptId={profile.id} source="self" /></div> : null}

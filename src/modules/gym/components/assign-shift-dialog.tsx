@@ -8,6 +8,7 @@ import { toErrorMessage } from "@/shared/utils/error.util";
 import { shiftService } from "@/services/shift.service";
 import { gymService } from "@/services/gym.service";
 import { Button } from "@/shared/components/ui/button";
+import Link from "next/link";
 import { Input } from "@/shared/components/ui/input";
 import { Label } from "@/shared/components/ui/label";
 import {
@@ -63,13 +64,14 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
   const [daysOfWeek, setDaysOfWeek] = useState<number[]>([]);
   const [result, setResult] = useState<PtShiftAssignResult | null>(null);
 
-  const { data: pts } = useQuery({
-    queryKey: ["gym-pts", "for-roster"],
-    queryFn: () => gymService.listPts({ page: 0, size: 100 }),
-    enabled: open,
+  const trainers = useQuery({
+    queryKey: ["gym-pts", "for-roster", branchId],
+    queryFn: () => gymService.listPts({ page: 0, size: 100, branchId }),
+    enabled: open && branchId > 0,
+    refetchOnMount: "always",
   });
 
-  const { data: shifts } = useQuery({
+  const shifts = useQuery({
     queryKey: shiftKeys.byBranch(branchId),
     queryFn: () => shiftService.listShifts(branchId),
     enabled: open && branchId > 0,
@@ -86,7 +88,7 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
     onSuccess: (data) => {
       setResult(data);
       client.invalidateQueries({ queryKey: shiftKeys.all });
-      toast({ type: "success", title: t("assigned", { count: data.created }) });
+      if (data.created > 0) toast({ type: "success", title: t("assigned", { count: data.created }) });
     },
     onError: (error) => toast({ type: "error", title: toErrorMessage(error) }),
   });
@@ -99,10 +101,15 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
 
   function close() {
     setResult(null);
+    setPtId("");
+    setShiftId("");
     onOpenChange(false);
   }
 
-  const activeShifts = (shifts ?? []).filter((shift) => shift.active);
+  const eligibleTrainers = (trainers.data?.content ?? []).filter((pt) => pt.id != null && pt.status === "ACTIVE");
+  const activeShifts = (shifts.data ?? []).filter((shift) => shift.active);
+  const validTrainer = eligibleTrainers.some((pt) => String(pt.id) === ptId);
+  const validShift = activeShifts.some((shift) => String(shift.id) === shiftId);
 
   return (
     <DialogRoot open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
@@ -114,25 +121,32 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
 
         <div className="space-y-4">
           <div className="space-y-1.5">
-            <Label>{t("trainer")}</Label>
-            <Select value={ptId} onValueChange={setPtId}>
-              <SelectTrigger>
+            <Label htmlFor="roster-trainer">{t("trainer")}</Label>
+            <Select value={validTrainer ? ptId : ""} onValueChange={setPtId}
+              disabled={eligibleTrainers.length === 0}>
+              <SelectTrigger id="roster-trainer">
                 <SelectValue placeholder={t("pickTrainer")} />
               </SelectTrigger>
               <SelectContent>
-                {(pts?.content ?? []).map((pt) => (
+                {eligibleTrainers.map((pt) => (
                   <SelectItem key={pt.id} value={String(pt.id)}>
                     {pt.displayName ?? pt.username ?? `#${pt.id}`}
                   </SelectItem>
                 ))}
               </SelectContent>
             </Select>
+            {trainers.isSuccess && eligibleTrainers.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t("noEligibleTrainer")} {" "}
+                <Link href="/gym/pts" className="font-medium text-primary underline">{t("manageTrainers")}</Link>
+              </p>
+            )}
           </div>
 
           <div className="space-y-1.5">
-            <Label>{t("shift")}</Label>
-            <Select value={shiftId} onValueChange={setShiftId}>
-              <SelectTrigger>
+            <Label htmlFor="roster-shift">{t("shift")}</Label>
+            <Select value={validShift ? shiftId : ""} onValueChange={setShiftId}
+              disabled={activeShifts.length === 0}>
+              <SelectTrigger id="roster-shift">
                 <SelectValue placeholder={t("pickShift")} />
               </SelectTrigger>
               <SelectContent>
@@ -143,6 +157,12 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
                 ))}
               </SelectContent>
             </Select>
+            {shifts.isSuccess && activeShifts.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t("noActiveShift")}</p>
+            )}
+            {(trainers.isError || shifts.isError) && (
+              <p role="alert" className="text-sm text-destructive">{toErrorMessage(trainers.error ?? shifts.error)}</p>
+            )}
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -220,7 +240,7 @@ export function AssignShiftDialog({ branchId, open, onOpenChange }: AssignShiftD
             {t("close")}
           </Button>
           <Button
-            disabled={assign.isPending || !ptId || !shiftId || to < from}
+            disabled={assign.isPending || !validTrainer || !validShift || !from || !to || from < today || to < from}
             onClick={() => assign.mutate()}
           >
             {t("assign")}

@@ -3,11 +3,13 @@
 import { EyeOff, Flag, ShieldCheck, Star, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { useToast } from "@/lib/toast-provider";
-import type { ReportStatus, ReviewReport, ReviewStatus } from "@/services/review.service";
+import type { ReportStatus, Review, ReviewReport, ReviewStatus } from "@/services/review.service";
 import { EmptyState } from "@/shared/components/common/empty-state";
 import { LoadingSkeleton } from "@/shared/components/common/loading-skeleton";
 import { Button } from "@/shared/components/ui/button";
 import { Dialog } from "@/shared/components/ui/dialog";
+import { Pagination } from "@/shared/components/ui/pagination";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/components/ui/tabs";
 import {
   Select,
   SelectContent,
@@ -21,6 +23,7 @@ import { PageHeader } from "@/shared/components/common/page-header";
 import {
   useModerateReview,
   useResolveReport,
+  useReviewsForModeration,
   useReviewReports,
 } from "../hooks/use-review";
 import { useTranslations } from "next-intl";
@@ -30,19 +33,71 @@ import { useTranslations } from "next-intl";
 /** UC-071: màn kiểm duyệt review theo báo cáo (Moderator/Admin). */
 export function ReviewModerationPage() {
   const t = useTranslations();
-  const [status, setStatus] = useState<ReportStatus>("OPEN");
-  const query = useReviewReports(status);
-  const reports = query.data?.content ?? [];
-
   return (
     <div>
       <PageHeader
         title={t("review.modTitle")}
         description={t("review.modSubtitle")}
       />
+      <Tabs defaultValue="reviews">
+        <TabsList>
+          <TabsTrigger value="reviews">{t("review.modAllReviews")}</TabsTrigger>
+          <TabsTrigger value="reports">{t("review.modReports")}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="reviews"><ReviewsPanel /></TabsContent>
+        <TabsContent value="reports"><ReportsPanel /></TabsContent>
+      </Tabs>
+    </div>
+  );
+}
 
-      <Select value={status} onValueChange={(v) => setStatus(v as ReportStatus)}>
-        <SelectTrigger className="w-64">
+function ReviewsPanel() {
+  const t = useTranslations();
+  const [status, setStatus] = useState<ReviewStatus | "ALL">("ALL");
+  const [page, setPage] = useState(0);
+  const query = useReviewsForModeration(page, status === "ALL" ? undefined : status);
+  const reviews = query.data?.content ?? [];
+
+  return (
+    <>
+      <Select value={status} onValueChange={(value) => { setStatus(value as ReviewStatus | "ALL"); setPage(0); }}>
+        <SelectTrigger aria-label={t("review.reviewStatusLabel")} className="w-64 max-w-full">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="ALL">{t("review.modAllStatuses")}</SelectItem>
+          {(["VISIBLE", "HIDDEN", "REMOVED"] as const).map((value) => (
+            <SelectItem key={value} value={value}>{t(`review.modReviewStatus.${value}`)}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <div className="mt-5 grid gap-4">
+        {query.isLoading ? <LoadingSkeleton /> : query.isError ? (
+          <EmptyState title={t("review.modReviewLoadError")} description={toErrorMessage(query.error)} />
+        ) : reviews.length ? reviews.map((review) => (
+          <article key={review.id} className="rounded-2xl border border-border bg-card p-5">
+            <ReviewDetails review={review} />
+            {review.status !== "REMOVED" && <ReviewActions review={review} />}
+          </article>
+        )) : (
+          <EmptyState title={t("review.modNoReviews")} description={t("review.modNoReviewsHint")} />
+        )}
+      </div>
+      {query.data && <ModerationPagination page={page} total={query.data.totalPages} onChange={setPage} />}
+    </>
+  );
+}
+
+function ReportsPanel() {
+  const t = useTranslations();
+  const [status, setStatus] = useState<ReportStatus>("OPEN");
+  const [page, setPage] = useState(0);
+  const query = useReviewReports(status, page);
+  const reports = query.data?.content ?? [];
+  return (
+    <>
+      <Select value={status} onValueChange={(v) => { setStatus(v as ReportStatus); setPage(0); }}>
+        <SelectTrigger aria-label={t("review.modReports")} className="w-64 max-w-full">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -67,32 +122,59 @@ export function ReviewModerationPage() {
           </div>
         )}
       </div>
+      {query.data && <ModerationPagination page={page} total={query.data.totalPages} onChange={setPage} />}
+    </>
+  );
+}
+
+function ModerationPagination({ page, total = 0, onChange }: {
+  page: number;
+  total?: number;
+  onChange: (page: number) => void;
+}) {
+  const t = useTranslations("common.pagination");
+  return (
+    <div className="mt-4">
+      {page > 0 && page >= total ? (
+        <Button variant="outline" onClick={() => onChange(Math.max(0, total - 1))}>{t("previous")}</Button>
+      ) : <Pagination zeroBased page={page} totalPages={total} onPageChange={onChange} />}
+    </div>
+  );
+}
+
+function ReviewDetails({ review }: { review: Review }) {
+  const t = useTranslations();
+  return (
+    <div className="rounded-xl bg-muted/40 p-4">
+      <div className="flex items-start justify-between gap-2">
+        <span className="min-w-0 break-words text-xs font-black text-muted-foreground">
+          {t("review.reviewNumber", { id: review.id })} · {review.customerName} · {review.gymName}{review.ptName ? ` · ${review.ptName}` : ""}
+        </span>
+        <span className="flex shrink-0 items-center gap-1 font-black text-accent">
+          <Star className="size-4 fill-current" />{review.rating}/5
+        </span>
+      </div>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm">{review.comment || t("review.noContent")}</p>
+      {review.images?.length ? (
+        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
+          {review.images.map((image, index) => (
+            <li key={image.id}>
+              <a className="text-sm text-primary underline" href={image.url} target="_blank" rel="noreferrer">
+                {t("review.modImage", { index: index + 1 })}
+              </a>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <span className="mt-1 inline-block text-xs font-semibold text-muted-foreground">
+        {t("review.reviewStatusLabel")} {t(`review.modReviewStatus.${review.status}`)}
+      </span>
     </div>
   );
 }
 
 function ReportCard({ report }: { report: ReviewReport }) {
   const t = useTranslations();
-  const { toast } = useToast();
-  const moderate = useModerateReview();
-  const resolve = useResolveReport();
-  const [note, setNote] = useState("");
-  const [confirming, setConfirming] = useState<null | { status: ReviewStatus; label: string }>(null);
-  const r = report.review;
-
-  async function applyModeration() {
-    if (!confirming) return;
-    try {
-      await moderate.mutateAsync({ id: r.id, payload: { status: confirming.status, note } });
-      // Đồng thời đóng báo cáo (đã xử lý).
-      await resolve.mutateAsync({ id: report.id, note });
-      toast({ type: "success", title: t("review.modDone") });
-      setConfirming(null);
-    } catch (e) {
-      toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) });
-    }
-  }
-
   return (
     <article className="rounded-2xl border border-border bg-card p-5">
       <div className="flex items-center justify-between gap-3">
@@ -104,39 +186,52 @@ function ReportCard({ report }: { report: ReviewReport }) {
           {t(`review.mod.${report.status}`)}
         </span>
       </div>
-      <p className="mt-2 text-sm"><b>{t("review.reasonLabel")}</b> {report.reason}</p>
+      <p className="my-2 break-words text-sm"><b>{t("review.reasonLabel")}</b> {report.reason}</p>
+      <ReviewDetails review={report.review} />
+      {report.status === "OPEN" && <ReviewActions review={report.review} reportId={report.id} />}
+    </article>
+  );
+}
 
-      <div className="mt-4 rounded-xl bg-muted/40 p-4">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase text-muted-foreground">
-            {t("review.reviewNumber", { id: r.id })} · {r.customerName} → {r.gymName}{r.ptName ? ` · ${r.ptName}` : ""}
-          </span>
-          <span className="flex items-center gap-1 font-black text-accent">
-            <Star className="size-4 fill-current" />{r.rating}/5
-          </span>
-        </div>
-        <p className="mt-2 text-sm text-muted-foreground">{r.comment || t("review.noContent")}</p>
-        <span className="mt-1 inline-block text-[10px] font-black text-muted-foreground">
-          {t("review.reviewStatusLabel")} {r.status}
-        </span>
-      </div>
+function ReviewActions({ review, reportId }: { review: Review; reportId?: number }) {
+  const t = useTranslations();
+  const { toast } = useToast();
+  const moderate = useModerateReview();
+  const resolve = useResolveReport();
+  const [note, setNote] = useState("");
+  const [confirming, setConfirming] = useState<null | { status: ReviewStatus; label: string }>(null);
 
-      {report.status === "OPEN" && (
+  async function applyModeration() {
+    if (!confirming) return;
+    try {
+      await moderate.mutateAsync({ id: review.id, payload: { status: confirming.status, note } });
+      if (reportId !== undefined) await resolve.mutateAsync({ id: reportId, note });
+      toast({ type: "success", title: t(reportId === undefined ? "review.modSaved" : "review.modDone") });
+      setConfirming(null);
+    } catch (e) {
+      toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) });
+    }
+  }
+
+  return (
+    <>
         <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="outline" onClick={() => setConfirming({ status: "HIDDEN", label: t("review.hideReview") })}>
+          {review.status === "VISIBLE" && <Button variant="outline" onClick={() => setConfirming({ status: "HIDDEN", label: t("review.hideReview") })}>
             <EyeOff className="size-4" /> {t("review.hide")}
-          </Button>
-          <Button variant="destructive" onClick={() => setConfirming({ status: "REMOVED", label: t("review.removeReview") })}>
+          </Button>}
+          {review.status !== "REMOVED" && <Button variant="destructive" onClick={() => setConfirming({ status: "REMOVED", label: t("review.removeReview") })}>
             <Trash2 className="size-4" /> {t("review.remove")}
-          </Button>
-          <Button onClick={() => setConfirming({ status: "VISIBLE", label: t("review.keepVisible") })}>
-            <ShieldCheck className="size-4" /> {t("review.keep")}
-          </Button>
-          <Button
+          </Button>}
+          {(review.status === "HIDDEN" || (review.status === "VISIBLE" && reportId !== undefined)) &&
+            <Button onClick={() => setConfirming({ status: "VISIBLE", label: t(review.status === "HIDDEN" ? "review.modRestore" : "review.keepVisible") })}>
+              <ShieldCheck className="size-4" /> {t(review.status === "HIDDEN" ? "review.modRestore" : "review.keep")}
+            </Button>}
+          {reportId !== undefined && <Button
             variant="ghost"
+            disabled={resolve.isPending}
             onClick={async () => {
               try {
-                await resolve.mutateAsync({ id: report.id, dismiss: true, note });
+                await resolve.mutateAsync({ id: reportId, dismiss: true, note });
                 toast({ type: "success", title: t("review.dismissed") });
               } catch (e) {
                 toast({ type: "error", title: t("common.states.failed"), description: toErrorMessage(e) });
@@ -144,14 +239,13 @@ function ReportCard({ report }: { report: ReviewReport }) {
             }}
           >
             <X className="size-4" /> {t("review.dismiss")}
-          </Button>
+          </Button>}
         </div>
-      )}
 
       {confirming && (
         <Dialog open title={confirming.label} onClose={() => setConfirming(null)}>
           <p className="text-sm text-muted-foreground">
-            {t("review.applyToReview", { id: r.id })}
+            {t("review.applyToReview", { id: review.id })}
           </p>
           <Textarea className="mt-3" maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} />
           <div className="mt-4 flex gap-2">
@@ -160,6 +254,6 @@ function ReportCard({ report }: { report: ReviewReport }) {
           </div>
         </Dialog>
       )}
-    </article>
+    </>
   );
 }

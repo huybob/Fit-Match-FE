@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "next-intl";
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock, UserRound } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Clock, UserRound } from "lucide-react";
 import { ticketService } from "@/services/ticket.service";
 import { useFormatters } from "@/i18n/use-formatters";
 import { EmptyState } from "@/shared/components/common/empty-state";
@@ -15,6 +15,10 @@ import { cn } from "@/shared/utils/cn.util";
 import { addDays, fromIsoDate, startOfWeek, todayIso } from "../calendar-date.util";
 import { sessionKeys } from "../query-keys";
 import type { TrainingSession } from "@/types/Ticket";
+import { AttendanceBadge, SessionNoteEditor } from "./session-records";
+import { GroupClassCalendar } from "./group-classes";
+import { SessionAttendance } from "./session-attendance";
+import { toErrorMessage } from "@/shared/utils/error.util";
 
 /** Số ngày một trang lịch — trọn một tuần, khớp cách PT khai lịch rảnh. */
 const WEEK_DAYS = 7;
@@ -33,20 +37,29 @@ export function TrainerSessionsPage() {
   const t = useTranslations("trainer.sessions");
   const tStatus = useTranslations("common.sessionStatus");
   const fmt = useFormatters();
+  const tr = useTranslations("ptRebooking");
+  const client = useQueryClient();
+  const acknowledge = useMutation({
+    mutationFn: (id: number) => ticketService.acknowledgePtSession(id),
+    onSuccess: () => client.invalidateQueries({ queryKey: sessionKeys.all }),
+  });
 
   const [weekStart, setWeekStart] = useState(() => startOfWeek(todayIso()));
   const weekEnd = addDays(weekStart, WEEK_DAYS - 1);
   const today = todayIso();
 
-  const { data: sessions, isLoading } = useQuery({
+  const { data: sessions, isLoading, isError, error, refetch } = useQuery({
     queryKey: sessionKeys.pt(weekStart, weekEnd),
     queryFn: () => ticketService.ptSessions(weekStart, weekEnd),
+    refetchOnWindowFocus: "always",
+    refetchInterval: weekStart <= today && today <= weekEnd ? 15_000 : false,
   });
 
   /** Gộp theo ngày để mỗi ngày là một khối, kể cả ngày trống. */
   const days = useMemo(() => {
     const byDate = new Map<string, TrainingSession[]>();
     for (const session of sessions ?? []) {
+      if (session.groupClassId) continue;
       const list = byDate.get(session.sessionDate) ?? [];
       list.push(session);
       byDate.set(session.sessionDate, list);
@@ -57,7 +70,7 @@ export function TrainerSessionsPage() {
     });
   }, [sessions, weekStart]);
 
-  const total = sessions?.length ?? 0;
+  const total = days.reduce((count, day) => count + day.sessions.length, 0);
 
   return (
     <div className="space-y-4">
@@ -82,8 +95,13 @@ export function TrainerSessionsPage() {
         </Badge>
       </div>
 
+      <GroupClassCalendar provider="pt" from={weekStart} to={weekEnd} />
+
+      {acknowledge.isError && <p role="alert" className="text-sm text-destructive">{toErrorMessage(acknowledge.error)}</p>}
       {isLoading ? (
         <LoadingSkeleton />
+      ) : isError ? (
+        <p role="alert">{toErrorMessage(error)} <Button variant="outline" onClick={() => refetch()}>{tr("retry")}</Button></p>
       ) : !total ? (
         <EmptyState title={t("empty")} description={t("emptyHint")} />
       ) : (
@@ -130,12 +148,19 @@ export function TrainerSessionsPage() {
                       <Badge variant="outline" className="ml-auto">
                         {tStatus(session.status)}
                       </Badge>
-                      {session.checkedInAt ? (
-                        <span className="flex items-center gap-1 text-xs text-success">
-                          <CheckCircle2 className="size-3.5" />
-                          {t("checkedIn")}
-                        </span>
-                      ) : null}
+                      <SessionAttendance session={session} provider="pt" />
+                      {(session.status === "SCHEDULED" || session.status === "DONE") && (
+                        <AttendanceBadge status={session.ptAttendanceStatus} trainer />
+                      )}
+                      <SessionNoteEditor session={session} trainer />
+                      {session.status === "SCHEDULED" && (
+                        <div className="flex flex-wrap gap-2">
+                          <Button size="sm" variant="outline" disabled={Boolean(session.ptAcknowledgedAt) || acknowledge.isPending}
+                            onClick={() => acknowledge.mutate(session.id)}>
+                            {tr(session.ptAcknowledgedAt ? "acknowledged" : "acknowledge")}
+                          </Button>
+                        </div>
+                      )}
                     </li>
                   ))}
                 </ul>
